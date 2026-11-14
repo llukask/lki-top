@@ -2,7 +2,7 @@
 //! from [`KEYMAP`], so a key can't be bound without being listed or
 //! listed without being bound.
 
-use gpui::{Action, App, Div, KeyBinding, div, prelude::*, px};
+use gpui::{Action, App, Div, FontWeight, KeyBinding, SharedString, div, prelude::*, px};
 
 use crate::boxes::proc::{
     Cancel, ClearFilter, CommitFilter, Confirm, Kill, PageDown, PageUp, ReverseSort, SelectFirst,
@@ -14,7 +14,7 @@ use crate::monitor::{
     PreviousInterface, PreviousTheme, Quit, ShorterInterval, ShowHelp,
 };
 use crate::theme::Theme;
-use crate::ui::{ROW_HEIGHT, chars, panel};
+use crate::ui::{chars, heading, tile};
 
 /// Key contexts. The process box sets the first four by its mode, and
 /// the help overlay sets the last while it's open.
@@ -321,8 +321,9 @@ pub fn shown_for(action: &dyn Action) -> Option<&'static str> {
         .map(|key| key.shown)
 }
 
-/// The overlay's box, listing every section with a title.
-pub fn help(theme: &Theme) -> Div {
+/// The overlay's tile, listing every section with a title. Key names are
+/// set in `mono`, which the column width is measured in.
+pub fn help(theme: &Theme, mono: SharedString) -> Div {
     let sections = KEYMAP
         .iter()
         .filter(|section| !section.title.is_empty())
@@ -330,9 +331,11 @@ pub fn help(theme: &Theme) -> Div {
             div()
                 .flex()
                 .flex_col()
+                .gap_0p5()
                 .child(
                     div()
-                        .h(px(ROW_HEIGHT))
+                        .pb_1()
+                        .font_weight(FontWeight::MEDIUM)
                         .text_color(theme.title)
                         .child(section.title),
                 )
@@ -344,11 +347,14 @@ pub fn help(theme: &Theme) -> Div {
                         .map(|key| {
                             div()
                                 .flex()
+                                .items_baseline()
                                 .gap_2()
                                 .child(
                                     div()
                                         .w(chars(11.0))
                                         .flex_shrink_0()
+                                        .font_family(mono.clone())
+                                        .text_xs()
                                         .text_color(theme.highlight)
                                         .child(key.shown),
                                 )
@@ -356,11 +362,35 @@ pub fn help(theme: &Theme) -> Div {
                         }),
                 )
         });
-    panel(theme, "keys", theme.proc_box, "esc, ? or a click closes")
-        .bg(theme.background)
-        .w(chars(60.0))
-        .gap_2()
-        .children(sections)
+    // Two columns, the long process list on the left, so the overlay
+    // fits a short window.
+    let mut sections: Vec<Div> = sections.collect();
+    let rest = sections.split_off(1.min(sections.len()));
+    let column = |sections: Vec<Div>| div().flex().flex_col().flex_1().gap_4().children(sections);
+    tile(theme)
+        .w(px(860.0))
+        .max_w_full()
+        .gap_4()
+        .child(
+            div()
+                .flex()
+                .justify_between()
+                .items_center()
+                .child(heading(theme, theme.proc_box, "Keys"))
+                .child(
+                    div()
+                        .text_size(px(12.0))
+                        .text_color(theme.muted)
+                        .child("esc, ? or a click closes"),
+                ),
+        )
+        .child(
+            div()
+                .flex()
+                .gap_8()
+                .child(column(sections))
+                .child(column(rest)),
+        )
 }
 
 #[cfg(test)]

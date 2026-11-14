@@ -14,11 +14,10 @@ pub struct GpuSample {
     pub usage: f32,
     pub vram_used: u64,
     pub vram_total: u64,
-    /// Edge temperature, and the critical one that tops its color scale.
+    /// Edge temperature.
     pub temperature_c: Option<f32>,
-    pub critical_c: Option<f32>,
     pub power_w: Option<f32>,
-    /// The board's power limit, the top of the power color scale.
+    /// The board's power limit.
     pub power_cap_w: Option<f32>,
 }
 
@@ -86,7 +85,6 @@ impl AmdGpu {
             vram_used: device("mem_info_vram_used").unwrap_or(0.0) as u64,
             vram_total: device("mem_info_vram_total").unwrap_or(0.0) as u64,
             temperature_c: celsius("temp1_input"),
-            critical_c: celsius("temp1_crit"),
             power_w: watts("power1_average").or_else(|| watts("power1_input")),
             power_cap_w: watts("power1_cap"),
         })
@@ -119,7 +117,6 @@ mod tests {
         write("card1/device/mem_info_vram_used", "1654886400\n");
         write("card1/device/mem_info_vram_total", "17163091968\n");
         write("card1/device/hwmon/hwmon2/temp1_input", "48000\n");
-        write("card1/device/hwmon/hwmon2/temp1_crit", "100000\n");
         write("card1/device/hwmon/hwmon2/power1_input", "34000000\n");
         write("card1-DP-1/status", "connected\n");
         root
@@ -134,7 +131,6 @@ mod tests {
         assert_eq!(sample.vram_used, 1_654_886_400);
         assert_eq!(sample.vram_total, 17_163_091_968);
         assert_eq!(sample.temperature_c, Some(48.0));
-        assert_eq!(sample.critical_c, Some(100.0));
         assert_eq!(sample.power_w, Some(34.0));
         assert_eq!(sample.power_cap_w, None);
     }

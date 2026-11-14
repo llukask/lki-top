@@ -9,8 +9,9 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
-use gpui::{App, Global, Hsla, Rgba, SharedString};
+use gpui::{App, Font, FontFeatures, FontStyle, FontWeight, Global, Hsla, Rgba, SharedString};
 
 /// One linear stretch of a [`Gradient`]: levels `from..=to`, with the
 /// colors at both ends.
@@ -55,6 +56,14 @@ impl Gradient {
             (self.stops[1], self.stops[2], t - 1.0)
         };
         mix(from, to, t).into()
+    }
+
+    /// The one color that stands for the whole gradient, where a value
+    /// is drawn solid rather than by level: a bar segment and its legend
+    /// marker. The middle, because start colors are often too dark to
+    /// show on the background and end colors too loud.
+    pub fn swatch(&self) -> Hsla {
+        self.at(0.5)
     }
 
     /// The gradient's linear pieces between stops. gpui gradients have
@@ -123,6 +132,27 @@ fn luminance(color: Rgba) -> f32 {
     0.2126 * linear(color.r) + 0.7152 * linear(color.g) + 0.0722 * linear(color.b)
 }
 
+/// WCAG contrast ratio, from 1 for equal colors to 21 for black on white.
+fn contrast(a: Rgba, b: Rgba) -> f32 {
+    let (a, b) = (luminance(a), luminance(b));
+    (a.max(b) + 0.05) / (a.min(b) + 0.05)
+}
+
+/// WCAG's minimum contrast for body text, which tile headings are.
+const READABLE: f32 = 4.5;
+
+/// How tile headings carry their box color (`cpu_box` and so on), which
+/// is what keeps a theme recognizable.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Headings {
+    /// The heading text is the box color.
+    Tinted,
+    /// The box colors are too dim to read on a tile, as in btop's
+    /// default theme, where they only ever drew lines. The heading is
+    /// muted text after a small marker in the box color.
+    Marked,
+}
+
 /// How far a tile's surface sits from the window's ground, as a share of
 /// the way from the background color to the text color. Tuned by eye on
 /// the built-in themes.
@@ -159,10 +189,11 @@ pub struct Theme {
     pub mem_box: Hsla,
     pub net_box: Hsla,
     pub proc_box: Hsla,
+    /// Decided once for all four box colors, so the tiles of one theme
+    /// look alike.
+    pub headings: Headings,
     pub cpu: Gradient,
-    pub temperature: Gradient,
     pub used: Gradient,
-    pub available: Gradient,
     pub cached: Gradient,
     pub free: Gradient,
     pub download: Gradient,
@@ -232,6 +263,15 @@ impl Theme {
         } else {
             (shifted, background)
         };
+        let boxes = ["cpu_box", "mem_box", "net_box", "proc_box"].map(color);
+        let headings = if boxes
+            .iter()
+            .all(|&accent| contrast(accent, surface) >= READABLE)
+        {
+            Headings::Tinted
+        } else {
+            Headings::Marked
+        };
 
         Self {
             name: name.into(),
@@ -247,19 +287,32 @@ impl Theme {
             selected_fg: color("selected_fg").into(),
             meter_empty: meter_empty.into(),
             grid: mix(surface, divider, 0.5).into(),
-            cpu_box: color("cpu_box").into(),
-            mem_box: color("mem_box").into(),
-            net_box: color("net_box").into(),
-            proc_box: color("proc_box").into(),
+            cpu_box: boxes[0].into(),
+            mem_box: boxes[1].into(),
+            net_box: boxes[2].into(),
+            proc_box: boxes[3].into(),
+            headings,
             cpu,
-            temperature: gradient("temp"),
             used: gradient("used"),
-            available: gradient("available"),
             cached: gradient("cached"),
             free: gradient("free"),
             download: gradient("download"),
             upload: gradient("upload"),
             process,
+        }
+    }
+
+    /// The theme with its text and background colors swapped, for a tile
+    /// that stands apart from the others. Gradients and tracks stay.
+    pub fn inverted(&self) -> Self {
+        let (background, text) = (self.text, self.background);
+        Self {
+            background,
+            surface: background,
+            text,
+            title: text,
+            muted: mix(text.to_rgb(), background.to_rgb(), 0.35).into(),
+            ..self.clone()
         }
     }
 }
@@ -376,25 +429,62 @@ pub fn config_home() -> Option<PathBuf> {
         .or_else(|| std::env::var_os("HOME").map(|home| Path::new(&home).join(".config")))
 }
 
-/// gpui's `.ZedMono` alias maps to Lilex, which most systems lack, and a
-/// missing family renders as nothing useful. Pick the first installed one.
-pub fn pick_mono_font(cx: &App) -> SharedString {
-    const MONO_FONTS: &[&str] = &[
-        "JetBrains Mono",
-        "Fira Code",
-        "Iosevka",
-        "Noto Sans Mono",
-        "DejaVu Sans Mono",
-        "Liberation Mono",
-        "Ubuntu Mono",
-    ];
-    let installed = cx.text_system().all_font_names();
-    MONO_FONTS
-        .iter()
-        .find(|name| installed.iter().any(|have| have == *name))
-        .copied()
-        .unwrap_or(".ZedMono")
-        .into()
+/// The two typefaces: a proportional one for labels, headings and big
+/// numbers, and a monospace one for anything aligned on the character
+/// grid of [`crate::ui::chars`], like the process table.
+#[derive(Debug, Clone)]
+pub struct Fonts {
+    /// With tabular figures, so a number that changes every second keeps
+    /// its width and doesn't shift what follows it.
+    pub sans: Font,
+    pub mono: SharedString,
+}
+
+impl Global for Fonts {}
+
+impl Fonts {
+    /// gpui's `.ZedMono` and `.ZedSans` aliases map to Lilex and IBM Plex
+    /// Sans, which most systems lack, and a missing family renders as
+    /// nothing useful. Each takes the first installed family of a list.
+    pub fn pick(cx: &App) -> Self {
+        const SANS_FONTS: &[&str] = &[
+            "Inter",
+            "Cantarell",
+            "Adwaita Sans",
+            "Ubuntu",
+            "Noto Sans",
+            "DejaVu Sans",
+            "Liberation Sans",
+        ];
+        const MONO_FONTS: &[&str] = &[
+            "JetBrains Mono",
+            "Fira Code",
+            "Iosevka",
+            "Noto Sans Mono",
+            "DejaVu Sans Mono",
+            "Liberation Mono",
+            "Ubuntu Mono",
+        ];
+        let installed = cx.text_system().all_font_names();
+        let first = |names: &[&'static str], fallback: &'static str| -> SharedString {
+            names
+                .iter()
+                .find(|name| installed.iter().any(|have| have == *name))
+                .copied()
+                .unwrap_or(fallback)
+                .into()
+        };
+        Self {
+            sans: Font {
+                family: first(SANS_FONTS, ".ZedSans"),
+                features: FontFeatures(Arc::new(vec![("tnum".into(), 1)])),
+                fallbacks: None,
+                weight: FontWeight::NORMAL,
+                style: FontStyle::Normal,
+            },
+            mono: first(MONO_FONTS, ".ZedMono"),
+        }
+    }
 }
 
 #[cfg(test)]
@@ -457,7 +547,9 @@ mod tests {
         );
         assert_eq!(light.surface, light.background);
 
-        let built_in = BUILT_IN.iter().map(|(name, text)| Theme::parse(*name, text));
+        let built_in = BUILT_IN
+            .iter()
+            .map(|(name, text)| Theme::parse(*name, text));
         for theme in [dark, light].into_iter().chain(built_in) {
             let lightness = |color: Hsla| luminance(color.to_rgb());
             assert!(
@@ -466,6 +558,18 @@ mod tests {
                 theme.name
             );
         }
+    }
+
+    #[test]
+    fn dim_box_colors_become_markers() {
+        let parse = |name, theme_text| Theme::parse(name, theme_text);
+        let dim = parse("default", DEFAULT_THEME);
+        assert_eq!(dim.headings, Headings::Marked);
+        let mocha = BUILT_IN
+            .iter()
+            .find(|(name, _)| *name == "catppuccin_mocha")
+            .expect("mocha is built in");
+        assert_eq!(parse(mocha.0, mocha.1).headings, Headings::Tinted);
     }
 
     #[test]

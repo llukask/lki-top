@@ -1,16 +1,16 @@
-//! The `net` box: download and upload as mirrored graphs with a legend,
+//! The network tile: download and upload rates over mirrored graphs,
 //! for the physical interfaces together or for one interface.
 
 use std::collections::HashMap;
 
-use gpui::{Div, div, prelude::*, px};
+use gpui::{Div, FontWeight, div, prelude::*, px};
 
 use crate::graph::{GraphStyle, Grow, graph};
 use crate::history::History;
 use crate::monitor::{NextInterface, PreviousInterface};
 use crate::sample::{Snapshot, Traffic};
 use crate::theme::{Gradient, Theme};
-use crate::ui::{action_button, bytes, chars, panel, scaled};
+use crate::ui::{action_button, bytes, bytes_in, figure, heading, scaled, tile};
 
 const HISTORY_LEN: usize = 600;
 /// Samples the network graphs show, stretched to their width. The
@@ -136,6 +136,8 @@ impl NetBox {
         }
     }
 
+    /// The rates as figures, each with its recent peak and its total,
+    /// over download and upload graphs mirrored on one baseline.
     pub fn render(&self, snapshot: &Snapshot, theme: &Theme) -> Div {
         let shown = self.shown();
         let traffic = shown.traffic(snapshot).unwrap_or_default();
@@ -148,104 +150,95 @@ impl NetBox {
             None => (Vec::new(), FLOOR, Vec::new(), FLOOR),
         };
 
-        let legend =
-            |arrow: &str, label: &str, rate: f64, peak: f32, total: u64, gradient: Gradient| {
+        let rate = |label: &'static str, rate: f64, peak: f32, total: u64, gradient: Gradient| {
+            let (value, unit) = bytes_in(rate as u64, rate as u64);
+            div()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_w_0()
+                .gap_1()
+                .child(
+                    div()
+                        .text_size(px(12.0))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(gradient.at(0.9))
+                        .child(label),
+                )
+                .child(figure(theme, 24.0, value, &format!("{unit}/s")))
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .text_size(px(12.0))
+                        .text_color(theme.muted)
+                        .child(
+                            div()
+                                .truncate()
+                                .child(format!("top {}/s", bytes(peak as u64))),
+                        )
+                        .child(div().truncate().child(format!("total {}", bytes(total)))),
+                )
+        };
+
+        let switcher = div()
+            .flex()
+            .flex_shrink_0()
+            .gap_1()
+            .text_size(px(12.0))
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(theme.muted)
+            .child(action_button("net-previous", "‹", PreviousInterface, theme))
+            .child(div().text_color(theme.text).child(shown.label().to_owned()))
+            .child(action_button("net-next", "›", NextInterface, theme));
+
+        tile(theme)
+            .child(
+                div()
+                    .flex()
+                    .justify_between()
+                    .items_center()
+                    .gap_2()
+                    .child(heading(theme, theme.net_box, "Network"))
+                    .child(switcher),
+            )
+            .child(
+                div()
+                    .flex()
+                    .gap_5()
+                    .child(rate(
+                        "Down",
+                        traffic.rx_per_sec,
+                        rx_peak,
+                        traffic.rx_total,
+                        theme.download,
+                    ))
+                    .child(rate(
+                        "Up",
+                        traffic.tx_per_sec,
+                        tx_peak,
+                        traffic.tx_total,
+                        theme.upload,
+                    )),
+            )
+            .child(
                 div()
                     .flex()
                     .flex_col()
-                    .child(
-                        div()
-                            .flex()
-                            .justify_between()
-                            .child(
-                                div()
-                                    .text_color(gradient.at(0.9))
-                                    .child(format!("{arrow} {label}")),
-                            )
-                            .child(format!("{}/s", bytes(rate as u64))),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .justify_between()
-                            .text_color(theme.muted)
-                            .child("Top")
-                            .child(format!("{}/s", bytes(peak as u64))),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .justify_between()
-                            .text_color(theme.muted)
-                            .child("Total")
-                            .child(bytes(total)),
-                    )
-            };
-
-        panel(
-            theme,
-            "net",
-            theme.net_box,
-            div()
-                .flex()
-                .gap_1()
-                .child(action_button(
-                    "net-previous",
-                    "‹b",
-                    PreviousInterface,
-                    theme,
-                ))
-                .child(div().text_color(theme.text).child(shown.label().to_owned()))
-                .child(action_button("net-next", "n›", NextInterface, theme)),
-        )
-        .child(
-            div()
-                .flex()
-                .flex_1()
-                .min_h_0()
-                .gap_2()
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .flex_1()
-                        .child(div().flex_1().child(graph(
-                            rx,
-                            theme.download,
-                            GraphStyle::large(Grow::Up, theme.grid).fitted(NETWORK_WINDOW),
-                        )))
-                        .child(div().h(px(1.0)).bg(theme.faint))
-                        .child(div().flex_1().child(graph(
-                            tx,
-                            theme.upload,
-                            GraphStyle::large(Grow::Down, theme.grid).fitted(NETWORK_WINDOW),
-                        ))),
-                )
-                .child(
-                    div()
-                        .w(chars(22.0))
-                        .flex_shrink_0()
-                        .flex()
-                        .flex_col()
-                        .justify_between()
-                        .child(legend(
-                            "▼",
-                            "download",
-                            traffic.rx_per_sec,
-                            rx_peak,
-                            traffic.rx_total,
-                            theme.download,
-                        ))
-                        .child(legend(
-                            "▲",
-                            "upload",
-                            traffic.tx_per_sec,
-                            tx_peak,
-                            traffic.tx_total,
-                            theme.upload,
-                        )),
-                ),
-        )
+                    .flex_1()
+                    .min_h_0()
+                    .child(div().flex_1().child(graph(
+                        rx,
+                        theme.download,
+                        GraphStyle::large(Grow::Up, theme.grid).fitted(NETWORK_WINDOW),
+                    )))
+                    .child(div().h(px(1.0)).bg(theme.faint))
+                    .child(div().flex_1().child(graph(
+                        tx,
+                        theme.upload,
+                        GraphStyle::large(Grow::Down, theme.grid).fitted(NETWORK_WINDOW),
+                    ))),
+            )
     }
 }
 

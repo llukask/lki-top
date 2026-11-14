@@ -1,5 +1,6 @@
-//! The window's root view: the four btop boxes over the latest
-//! [`Snapshot`], fed by a sampling loop on the background executor.
+//! The window's root view: a header line over the dashboard's tiles for
+//! the latest [`Snapshot`], fed by a sampling loop on the background
+//! executor.
 
 use std::time::Instant;
 
@@ -8,20 +9,22 @@ use futures::channel::mpsc;
 use futures::future::{self, Either};
 
 use gpui::{
-    App, AppContext as _, Context, Entity, FocusHandle, Focusable, MouseButton, SharedString,
-    Subscription, Window, actions, div, prelude::*, relative,
+    App, AppContext as _, Context, Div, Entity, FocusHandle, Focusable, FontWeight, MouseButton,
+    SharedString, Subscription, Window, actions, div, prelude::*, px, relative,
 };
 
-use crate::boxes::cpu::CpuBox;
-use crate::boxes::mem::MemBox;
+use crate::boxes::cpu::{CpuBox, threads_tile};
+use crate::boxes::disk::DiskBox;
+use crate::boxes::gpu::gpu_tile;
+use crate::boxes::mem::memory_tile;
 use crate::boxes::net::NetBox;
 use crate::boxes::proc::{ProcessBox, ViewChanged};
 use crate::keys;
 use crate::rates::Rates;
 use crate::sample::{ProcessList, Sampler, Snapshot};
 use crate::settings::Settings;
-use crate::theme::{self, Theme};
-use crate::ui::{Notice, action_button};
+use crate::theme::{self, Fonts, Theme};
+use crate::ui::{Notice, action_button, duration};
 
 actions!(
     lki_top,
@@ -44,7 +47,7 @@ pub struct Monitor {
     /// The latest reading, for the boxes that show its current values.
     snapshot: Option<Snapshot>,
     cpu: CpuBox,
-    mem: MemBox,
+    disks: DiskBox,
     net: NetBox,
     processes: Entity<ProcessBox>,
     rates: Rates,
@@ -54,9 +57,10 @@ pub struct Monitor {
     /// Every theme `c` steps through, built-in ones first. The one in
     /// use is the [`Theme`] global.
     themes: Vec<Theme>,
-    mono: SharedString,
+    /// Read once: a rename while the app runs is rare enough to ignore.
+    hostname: SharedString,
     /// A message about the whole window, such as the theme just picked,
-    /// shown in the bottom line for a few seconds.
+    /// shown in the header for a few seconds.
     notice: Option<Notice>,
     /// Holds the focus while the help overlay is open, so its `Help` key
     /// context replaces the process box's and no key reaches the table.
@@ -134,6 +138,7 @@ impl Monitor {
             .unwrap_or(&themes[0])
             .clone();
         cx.set_global(chosen);
+        cx.set_global(Fonts::pick(cx));
         let processes = cx.new(|cx| ProcessBox::new(settings.sort, settings.layout, cx));
         let save_on_view_change = cx.subscribe(&processes, |this, _, _: &ViewChanged, cx| {
             this.save_settings(cx)
@@ -141,13 +146,15 @@ impl Monitor {
         Self {
             snapshot: None,
             cpu: CpuBox::new(),
-            mem: MemBox::new(),
+            disks: DiskBox::new(),
             net: NetBox::new(settings.net),
             processes,
             rates: settings.rates,
             rate_changes,
             themes,
-            mono: theme::pick_mono_font(cx),
+            hostname: sysinfo::System::host_name()
+                .unwrap_or_else(|| "localhost".to_owned())
+                .into(),
             notice: None,
             help_focus: None,
             _save_on_view_change: save_on_view_change,
@@ -155,7 +162,7 @@ impl Monitor {
     }
 
     /// Writes every setting, wherever it changed. A failure shows in the
-    /// footer; the change itself still applies for this run.
+    /// header; the change itself still applies for this run.
     fn save_settings(&mut self, cx: &mut Context<Self>) {
         let processes = self.processes.read(cx);
         let settings = Settings {
@@ -184,7 +191,7 @@ impl Monitor {
         cx: &mut Context<Self>,
     ) {
         self.cpu.ingest(&snapshot);
-        self.mem.ingest(&snapshot);
+        self.disks.ingest(&snapshot);
         self.net.ingest(&snapshot);
         if let Some(processes) = processes {
             self.processes
@@ -296,9 +303,105 @@ impl Focusable for Monitor {
     }
 }
 
+impl Monitor {
+    /// Host, uptime and load on the left; notices, refresh rates, the
+    /// clock and the key list on the right.
+    fn render_header(&self, snapshot: &Snapshot, theme: &Theme) -> Div {
+        let now = jiff::Zoned::now();
+        let load = snapshot.load_average;
+        let muted = |text: String| div().flex_shrink_0().text_color(theme.muted).child(text);
+        div()
+            .flex()
+            .items_baseline()
+            .gap_4()
+            .flex_shrink_0()
+            .px_1()
+            .child(
+                div()
+                    .flex_shrink_0()
+                    .text_size(px(18.0))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(theme.title)
+                    .child(self.hostname.clone()),
+            )
+            .child(muted(format!("up {}", duration(snapshot.uptime_secs))))
+            .child(muted(format!(
+                "load {:.2} · {:.2} · {:.2}",
+                load[0], load[1], load[2]
+            )))
+            .child(div().flex_1().min_w_0().flex().justify_end().children(
+                self.notice.as_ref().map(|notice| {
+                    div()
+                        .truncate()
+                        .text_color(theme.title)
+                        .child(notice.text.clone())
+                }),
+            ))
+            .child(muted(format!(
+                "procs {} ms · graphs {} ms",
+                self.rates.process_interval().as_millis(),
+                self.rates.graph_interval().as_millis(),
+            )))
+            .child(muted(now.strftime("%a %-d %b").to_string()))
+            .child(
+                div()
+                    .flex_shrink_0()
+                    .text_size(px(16.0))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(theme.title)
+                    .child(now.strftime("%H:%M:%S").to_string()),
+            )
+            .child(
+                action_button("show-help", "? keys", ShowHelp, theme)
+                    .flex_shrink_0()
+                    .text_color(theme.muted),
+            )
+    }
+
+    /// Three rows of tiles on the left, the process tile on the right.
+    fn render_tiles(&self, snapshot: &Snapshot, theme: &Theme) -> Div {
+        let row = || div().flex().gap_4().min_h_0();
+        // The middle row is as tall as its tallest tile's content, since
+        // the memory and GPU tiles have nothing to stretch. The rows above
+        // and below share the rest; each has a graph to fill it.
+        let left = div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_w_0()
+            .gap_4()
+            .child(
+                row()
+                    .flex_1()
+                    .child(self.cpu.render(snapshot, theme).w(relative(0.62)))
+                    .child(threads_tile(snapshot, theme).flex_1()),
+            )
+            .child(
+                row()
+                    .flex_shrink_0()
+                    .child(memory_tile(snapshot.memory, theme).flex_1())
+                    .child(self.net.render(snapshot, theme).flex_1())
+                    .children(
+                        gpu_tile(&snapshot.gpus, snapshot.psu.as_ref(), theme)
+                            .map(|tile| tile.w(relative(0.25)).min_w(px(210.0))),
+                    ),
+            )
+            .child(self.disks.render(snapshot, theme).flex_1());
+        row().flex_1().child(left).child(
+            div()
+                .flex()
+                .flex_col()
+                .w(relative(0.45))
+                .flex_shrink_0()
+                .child(self.processes.clone()),
+        )
+    }
+}
+
 impl Render for Monitor {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.global::<Theme>().clone();
+        let fonts = cx.global::<Fonts>().clone();
         let root = div()
             .on_action(cx.listener(Self::longer_interval))
             .on_action(cx.listener(Self::shorter_interval))
@@ -314,12 +417,14 @@ impl Render for Monitor {
             .size_full()
             .flex()
             .flex_col()
-            .gap_1()
-            .p_1()
+            .gap_4()
+            .pt(px(16.0))
+            .px(px(20.0))
+            .pb(px(20.0))
             .bg(theme.ground)
             .text_color(theme.text)
-            .text_xs()
-            .font_family(self.mono.clone());
+            .font(fonts.sans.clone())
+            .text_size(px(13.0));
 
         // The first snapshot arrives a moment after the window opens.
         let Some(snapshot) = &self.snapshot else {
@@ -330,69 +435,32 @@ impl Render for Monitor {
                 .child("reading system…");
         };
 
-        root.child(
-            self.cpu
-                .render(snapshot, self.rates, &theme)
-                .h(relative(0.36))
-                .flex_shrink_0(),
-        )
-        .child(
-            div()
-                .flex()
-                .flex_1()
-                .min_h_0()
-                .gap_2()
-                .child(
+        root.child(self.render_header(snapshot, &theme))
+            .child(self.render_tiles(snapshot, &theme))
+            .when_some(self.help_focus.clone(), |root, focus| {
+                root.child(
                     div()
+                        .absolute()
+                        .inset_0()
                         .flex()
-                        .flex_col()
-                        .gap_1()
-                        .w(relative(0.38))
-                        .flex_shrink_0()
-                        .child(self.mem.render(snapshot, &theme).flex_1())
-                        .child(self.net.render(snapshot, &theme).flex_1()),
+                        .items_center()
+                        .justify_center()
+                        .bg(theme.ground.opacity(0.8))
+                        .key_context(keys::HELP)
+                        .track_focus(&focus)
+                        .on_action(cx.listener(Self::close_help))
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|this, _, window, cx| {
+                                // gpui gives a focus-tracking element the focus
+                                // on mouse down, after this handler, which would
+                                // take it back from the process box.
+                                window.prevent_default();
+                                this.hide_help(window, cx);
+                            }),
+                        )
+                        .child(keys::help(&theme, fonts.mono.clone())),
                 )
-                .child(self.processes.clone()),
-        )
-        .child(
-            div()
-                .flex()
-                .flex_shrink_0()
-                .gap_3()
-                .px_2()
-                .child(
-                    action_button("show-help", "? keys", ShowHelp, &theme).text_color(theme.muted),
-                )
-                .children(
-                    self.notice
-                        .as_ref()
-                        .map(|notice| div().text_color(theme.title).child(notice.text.clone())),
-                ),
-        )
-        .when_some(self.help_focus.clone(), |root, focus| {
-            root.child(
-                div()
-                    .absolute()
-                    .inset_0()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .bg(theme.ground.opacity(0.8))
-                    .key_context(keys::HELP)
-                    .track_focus(&focus)
-                    .on_action(cx.listener(Self::close_help))
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(|this, _, window, cx| {
-                            // gpui gives a focus-tracking element the focus
-                            // on mouse down, after this handler, which would
-                            // take it back from the process box.
-                            window.prevent_default();
-                            this.hide_help(window, cx);
-                        }),
-                    )
-                    .child(keys::help(&theme)),
-            )
-        })
+            })
     }
 }

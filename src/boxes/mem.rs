@@ -1,281 +1,97 @@
-//! The `mem` box, laid out like btop's: memory readings on the left,
-//! each a `label  amount` line over its history graph, and disks with
-//! their I/O on the right.
+//! The memory tile: how much is used, one bar split into used, cached
+//! and free, and a legend with the amounts.
+//!
+//! TODO: memory history graphs, which btop has, have no place in the
+//! tile.
 
-use std::collections::HashMap;
+use gpui::{Div, Hsla, div, prelude::*, px, relative};
 
-use gpui::{Div, div, prelude::*, px, relative};
+use crate::sample::MemorySample;
+use crate::theme::Theme;
+use crate::ui::{bytes, bytes_in, fact_line, figure, heading, marker, marker_space, share, tile};
 
-use crate::graph::{GraphStyle, Grow, graph, meter};
-use crate::history::History;
-use crate::sample::{DiskSample, MemorySample, Snapshot};
-use crate::theme::{Gradient, Theme};
-use crate::ui::{ROW_HEIGHT, bytes, chars, panel, scaled, share, short_bytes};
+/// The narrowest a legend entry gets before the legend goes down to one
+/// entry a line: room for `Available` and `55.5 GiB`.
+const LEGEND_ENTRY_WIDTH: f32 = 140.0;
 
-const HISTORY_LEN: usize = 600;
-/// Samples each disk's I/O graph shows. The graphs are narrow, so fewer
-/// samples than the network graphs keep single bursts readable.
-const DISK_IO_WINDOW: usize = 60;
-const DISK_IO_HEIGHT: f32 = 32.0;
+pub fn memory_tile(memory: MemorySample, theme: &Theme) -> Div {
+    let (used, unit) = bytes_in(memory.used, memory.total);
+    let (total, _) = bytes_in(memory.total, memory.total);
 
-pub struct MemBox {
-    /// Indexed like [`MemoryStat::ALL`].
-    readings: [History; MemoryStat::ALL.len()],
-    /// Read and write rates per mount point, for the disks currently
-    /// mounted.
-    disk_io: HashMap<String, DiskIo>,
-}
-
-#[derive(Debug)]
-struct DiskIo {
-    read: History,
-    write: History,
-}
-
-impl MemBox {
-    pub fn new() -> Self {
-        Self {
-            readings: std::array::from_fn(|_| History::new(HISTORY_LEN)),
-            disk_io: HashMap::new(),
-        }
-    }
-
-    pub fn ingest(&mut self, snapshot: &Snapshot) {
-        for (stat, history) in MemoryStat::ALL.iter().zip(&mut self.readings) {
-            history.push(stat.share(snapshot.memory));
-        }
-        for disk in &snapshot.disks {
-            let io = self
-                .disk_io
-                .entry(disk.mount_point.clone())
-                .or_insert_with(|| DiskIo {
-                    read: History::new(DISK_IO_WINDOW),
-                    write: History::new(DISK_IO_WINDOW),
-                });
-            io.read.push(disk.read_per_sec as f32);
-            io.write.push(disk.write_per_sec as f32);
-        }
-        self.disk_io.retain(|mount_point, _| {
-            snapshot
-                .disks
-                .iter()
-                .any(|disk| &disk.mount_point == mount_point)
-        });
-    }
-
-    /// The readings share the box height evenly, so the graphs grow
-    /// with the box.
-    pub fn render(&self, snapshot: &Snapshot, theme: &Theme) -> Div {
-        let memory = snapshot.memory;
-
-        let readings = MemoryStat::ALL
-            .iter()
-            .zip(&self.readings)
-            .filter(|(stat, _)| stat.applies(memory))
-            .map(|(&stat, history)| {
-                let fraction = stat.share(memory);
-                let gradient = stat.gradient(theme);
-                div()
-                    .flex()
-                    .flex_col()
-                    .flex_1()
-                    .min_h_0()
-                    .child(
-                        div()
-                            .flex()
-                            .justify_between()
-                            .child(div().text_color(theme.muted).child(stat.label()))
-                            .child(stat.amount(memory)),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .flex_1()
-                            .min_h(px(ROW_HEIGHT - 4.0))
-                            .gap_2()
-                            .child(
-                                div()
-                                    .w(chars(4.0))
-                                    .flex_shrink_0()
-                                    .text_color(gradient.at(fraction))
-                                    .child(format!("{:.0}%", fraction * 100.0)),
-                            )
-                            // Stacked graphs with no backdrop run into each
-                            // other; the outline shows where each one starts.
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .h_full()
-                                    .border_1()
-                                    .border_color(theme.faint)
-                                    .rounded_sm()
-                                    .child(graph(
-                                        history.tail(HISTORY_LEN).collect(),
-                                        gradient,
-                                        GraphStyle::large(Grow::Up, theme.grid),
-                                    )),
-                            ),
-                    )
-            });
-
-        let disks = snapshot
-            .disks
-            .iter()
-            .map(|disk| render_disk(disk, self.disk_io.get(&disk.mount_point), theme));
-
-        panel(
-            theme,
-            "mem",
-            theme.mem_box,
-            format!("total {}", bytes(memory.total)),
-        )
-        .child(
-            div()
-                .flex()
-                .flex_1()
-                .min_h_0()
-                .gap_2()
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .flex_1()
-                        .min_w_0()
-                        .gap_1()
-                        .children(readings),
-                )
-                .child(
-                    div()
-                        .id("disks")
-                        .flex()
-                        .flex_col()
-                        .w(relative(0.45))
-                        .flex_shrink_0()
-                        .gap_1()
-                        .pl_2()
-                        .border_l_1()
-                        .border_color(theme.faint)
-                        .overflow_y_scroll()
-                        .child(div().text_color(theme.title).child("disks"))
-                        .children(disks),
-                ),
-        )
-    }
-}
-
-/// A disk as btop shows it: its size, its I/O as mirrored graphs with
-/// reads growing up and writes down, and how full it is. The column is
-/// narrow, so the meter's percentage stands in for the used amount.
-fn render_disk(disk: &DiskSample, io: Option<&DiskIo>, theme: &Theme) -> Div {
-    // Each direction scales to its own peak. The floor keeps a disk
-    // that only sees the odd log write from looking busy.
-    const FLOOR: f32 = 1_048_576.0;
-    let (read, write) = io.map_or_else(Default::default, |io| {
-        (
-            scaled(&io.read, DISK_IO_WINDOW, FLOOR).0,
-            scaled(&io.write, DISK_IO_WINDOW, FLOOR).0,
-        )
-    });
-    let style = |grow| GraphStyle::small(grow).fitted(DISK_IO_WINDOW);
-    let rate = |label: &str, value: f64, gradient: Gradient| {
+    // Cached memory counts as available, so it can overlap free memory
+    // in the kernel's books. Used and cached are clamped into the bar and
+    // free takes whatever is left.
+    let used_share = share(memory.used, memory.total).min(1.0);
+    let cached_share = share(memory.cached.unwrap_or(0), memory.total).min(1.0 - used_share);
+    let segment = |fraction: f32, color: Hsla| {
         div()
-            .flex()
-            .justify_between()
-            .child(div().text_color(gradient.at(0.9)).child(label.to_owned()))
-            .child(format!("{}/s", short_bytes(value as u64)))
+            .h_full()
+            .w(relative(fraction))
+            .flex_shrink_0()
+            .bg(color)
     };
-    let fraction = share(disk.used, disk.total);
-    div()
+    let bar = div()
         .flex()
-        .flex_col()
+        .gap(px(2.0))
+        .h(px(14.0))
         .flex_shrink_0()
-        .child(
-            div()
-                .flex()
-                .justify_between()
-                .gap_2()
-                .child(
-                    div()
-                        .min_w_0()
-                        .truncate()
-                        .text_color(theme.muted)
-                        .child(disk.mount_point.clone()),
-                )
-                .child(div().flex_shrink_0().child(bytes(disk.total))),
-        )
-        .child(
-            div()
-                .flex()
-                .gap_2()
-                .h(px(DISK_IO_HEIGHT))
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .flex_1()
-                        .border_1()
-                        .border_color(theme.faint)
-                        .rounded_sm()
-                        .child(
-                            div()
-                                .flex_1()
-                                .child(graph(read, theme.download, style(Grow::Up))),
-                        )
-                        .child(
-                            div()
-                                .flex_1()
-                                .child(graph(write, theme.upload, style(Grow::Down))),
-                        ),
-                )
-                .child(
-                    div()
-                        .w(chars(8.0))
-                        .flex_shrink_0()
-                        .flex()
-                        .flex_col()
-                        .justify_center()
-                        .child(rate("R", disk.read_per_sec, theme.download))
-                        .child(rate("W", disk.write_per_sec, theme.upload)),
-                ),
-        )
-        .child(
-            div()
+        .rounded(px(7.0))
+        .overflow_hidden()
+        .child(segment(used_share, theme.used.swatch()))
+        .when(memory.cached.is_some(), |bar| {
+            bar.child(segment(cached_share, theme.cached.swatch()))
+        })
+        .child(div().flex_1().h_full().bg(theme.free.swatch()));
+
+    let legend = MemoryStat::ALL
+        .iter()
+        .filter(|stat| stat.applies(memory))
+        .map(|&stat| {
+            let label = div()
                 .flex()
                 .items_center()
                 .gap_2()
-                .h(px(ROW_HEIGHT - 4.0))
-                .child(div().flex_1().h_full().child(meter(
-                    fraction,
-                    theme.used,
-                    theme.meter_empty,
-                )))
-                .child(
-                    div()
-                        .w(chars(8.0))
-                        .flex()
-                        .justify_end()
-                        .text_color(theme.used.at(fraction))
-                        .child(format!("{:.0}%", fraction * 100.0)),
-                ),
+                // An empty square where there is no marker, so the
+                // labels in a column line up.
+                .child(stat.swatch(theme).map_or_else(marker_space, marker))
+                .child(stat.label());
+            fact_line(theme, label, stat.amount(memory))
+                .flex_1()
+                .flex_basis(px(LEGEND_ENTRY_WIDTH))
+        });
+
+    tile(theme)
+        .child(heading(theme, theme.mem_box, "Memory"))
+        .child(figure(theme, 40.0, used, &format!("of {total} {unit}")))
+        .child(bar)
+        // Two entries to a line where they fit, one where they don't.
+        .child(
+            div()
+                .flex()
+                .flex_wrap()
+                .gap_x_4()
+                .gap_y_1p5()
+                .children(legend),
         )
 }
 
-/// A memory reading shown with a history graph.
+/// A memory reading in the legend.
 #[derive(Debug, Clone, Copy)]
 enum MemoryStat {
     Used,
-    Available,
     Cached,
     Free,
+    Available,
     Swap,
 }
 
 impl MemoryStat {
+    /// Legend order, two to a row: the bar's three segments first.
     const ALL: [Self; 5] = [
         Self::Used,
-        Self::Available,
         Self::Cached,
         Self::Free,
+        Self::Available,
         Self::Swap,
     ];
 
@@ -291,42 +107,35 @@ impl MemoryStat {
     fn label(self) -> &'static str {
         match self {
             Self::Used => "Used",
-            Self::Available => "Available",
             Self::Cached => "Cached",
             Self::Free => "Free",
+            Self::Available => "Available",
             Self::Swap => "Swap",
-        }
-    }
-
-    /// Share of RAM, or of swap for [`MemoryStat::Swap`].
-    fn share(self, memory: MemorySample) -> f32 {
-        match self {
-            Self::Used => share(memory.used, memory.total),
-            Self::Available => share(memory.available, memory.total),
-            Self::Cached => share(memory.cached.unwrap_or(0), memory.total),
-            Self::Free => share(memory.free, memory.total),
-            Self::Swap => share(memory.swap_used, memory.swap_total),
         }
     }
 
     fn amount(self, memory: MemorySample) -> String {
         match self {
             Self::Used => bytes(memory.used),
-            Self::Available => bytes(memory.available),
             Self::Cached => bytes(memory.cached.unwrap_or(0)),
             Self::Free => bytes(memory.free),
-            Self::Swap => format!("{} / {}", bytes(memory.swap_used), bytes(memory.swap_total)),
+            Self::Available => bytes(memory.available),
+            Self::Swap => {
+                let (used, unit) = bytes_in(memory.swap_used, memory.swap_total);
+                let (total, _) = bytes_in(memory.swap_total, memory.swap_total);
+                format!("{used} of {total} {unit}")
+            }
         }
     }
 
-    fn gradient(self, theme: &Theme) -> Gradient {
+    /// The color of its segment in the bar, for the readings that have
+    /// one, which its legend marker repeats.
+    fn swatch(self, theme: &Theme) -> Option<Hsla> {
         match self {
-            Self::Used => theme.used,
-            Self::Available => theme.available,
-            Self::Cached => theme.cached,
-            Self::Free => theme.free,
-            // btop themes have no swap colors; btop draws swap as used.
-            Self::Swap => theme.used,
+            Self::Used => Some(theme.used.swatch()),
+            Self::Cached => Some(theme.cached.swatch()),
+            Self::Free => Some(theme.free.swatch()),
+            Self::Available | Self::Swap => None,
         }
     }
 }

@@ -41,8 +41,6 @@ pub struct GraphStyle {
     line_width: f32,
     /// Color of the 25/50/75% guide lines, if any.
     grid: Option<Hsla>,
-    /// Fill behind the whole graph, if any.
-    backdrop: Option<Hsla>,
 }
 
 impl GraphStyle {
@@ -52,7 +50,6 @@ impl GraphStyle {
             spacing: Spacing::Pixels(4.0),
             line_width: 1.5,
             grid: Some(grid),
-            backdrop: None,
         }
     }
 
@@ -63,17 +60,6 @@ impl GraphStyle {
             spacing: Spacing::Pixels(2.0),
             line_width: 1.0,
             grid: None,
-            backdrop: None,
-        }
-    }
-
-    pub fn sparkline(backdrop: Hsla) -> Self {
-        Self {
-            grow: Grow::Up,
-            spacing: Spacing::Pixels(2.0),
-            line_width: 1.0,
-            grid: None,
-            backdrop: Some(backdrop),
         }
     }
 
@@ -109,9 +95,6 @@ fn paint_graph(
     style: GraphStyle,
 ) {
     let plot = Plot::new(bounds, style.grow);
-    if let Some(backdrop) = style.backdrop {
-        window.paint_quad(fill(bounds, backdrop).corner_radii(px(2.0)));
-    }
     if let Some(grid) = style.grid {
         for level in [0.25, 0.5, 0.75] {
             let y = plot.y(level).round();
@@ -382,6 +365,97 @@ pub fn meter(fraction: f32, gradient: Gradient, track: Hsla) -> impl IntoElement
     .size_full()
 }
 
+/// Gap between the cells of [`core_grid`].
+const CELL_GAP: f32 = 5.0;
+const CELL_RADIUS: f32 = 6.0;
+
+/// One cell per core, filled from the bottom to its usage in the color
+/// of that level. The cells fill the element whatever the core count, in
+/// as many columns as keep them closest to square (see
+/// [`grid_columns`]). That depends on the element's size, which is only
+/// known at paint time, so the cells are painted rather than laid out.
+pub fn core_grid(usage: Vec<f32>, gradient: Gradient, track: Hsla) -> impl IntoElement {
+    canvas(
+        |_, _, _| {},
+        move |bounds: Bounds<Pixels>, (), window: &mut Window, _| {
+            let (width, height) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
+            if usage.is_empty() || width <= 0.0 || height <= 0.0 {
+                return;
+            }
+            let columns = grid_columns(usage.len(), width, height, CELL_GAP);
+            let rows = usage.len().div_ceil(columns);
+            let cell_width = (width - (columns - 1) as f32 * CELL_GAP) / columns as f32;
+            let cell_height = (height - (rows - 1) as f32 * CELL_GAP) / rows as f32;
+            let radius = CELL_RADIUS.min(cell_width / 2.0).min(cell_height / 2.0);
+            for (index, &level) in usage.iter().enumerate() {
+                let (column, row) = (index % columns, index / columns);
+                let left = f32::from(bounds.origin.x) + column as f32 * (cell_width + CELL_GAP);
+                let top = f32::from(bounds.origin.y) + row as f32 * (cell_height + CELL_GAP);
+                window.paint_quad(
+                    fill(
+                        Bounds::new(
+                            point(px(left), px(top)),
+                            size(px(cell_width), px(cell_height)),
+                        ),
+                        track,
+                    )
+                    .corner_radii(px(radius)),
+                );
+                // An idle core keeps a sliver, so the fill's color and
+                // baseline still show.
+                let level = level.clamp(0.0, 1.0);
+                let filled = (level * cell_height).max(2.0);
+                // Rounded like the cell at the bottom, and at the top only
+                // once the fill reaches the cell's own rounded top.
+                let mut corners = gpui::Corners::all(px(radius));
+                if filled < cell_height - radius {
+                    corners.top_left = px(0.0);
+                    corners.top_right = px(0.0);
+                }
+                window.paint_quad(
+                    fill(
+                        Bounds::new(
+                            point(px(left), px(top + cell_height - filled)),
+                            size(px(cell_width), px(filled)),
+                        ),
+                        gradient.at(level),
+                    )
+                    .corner_radii(corners),
+                );
+            }
+        },
+    )
+    .size_full()
+}
+
+/// How many columns lay out `count` cells in a `width` by `height` area
+/// with the most nearly square cells. Column counts that leave the last
+/// row short only win when every full grid is badly stretched, since gaps
+/// in the grid read as missing cores.
+fn grid_columns(count: usize, width: f32, height: f32, gap: f32) -> usize {
+    // How far from square a cell is, as a factor: 0 for square, ln 2 for
+    // twice as wide as tall or the other way around.
+    let stretch = |columns: usize| {
+        let rows = count.div_ceil(columns);
+        let cell_width = (width - (columns - 1) as f32 * gap) / columns as f32;
+        let cell_height = (height - (rows - 1) as f32 * gap) / rows as f32;
+        if cell_width <= 0.0 || cell_height <= 0.0 {
+            f32::INFINITY
+        } else {
+            (cell_width / cell_height).ln().abs()
+        }
+    };
+    let best = |candidates: &mut dyn Iterator<Item = usize>| {
+        candidates.min_by(|&a, &b| stretch(a).total_cmp(&stretch(b)))
+    };
+    let full = best(&mut (1..=count).filter(|columns| count.is_multiple_of(*columns)))
+        .expect("1 divides every count");
+    if stretch(full) <= 2.5_f32.ln() {
+        return full;
+    }
+    best(&mut (1..=count)).expect("count is at least 1")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -427,6 +501,19 @@ mod tests {
                 "{level}: {expected} vs {actual}"
             );
         }
+    }
+
+    #[test]
+    fn core_grids_prefer_square_cells_without_gaps() {
+        // 24 cores in a slightly wide area: 6 by 4.
+        assert_eq!(grid_columns(24, 335.0, 235.0, 5.0), 6);
+        // 32 cores in the same area: 8 by 4 rather than 7 by 5 with a
+        // short last row.
+        assert_eq!(grid_columns(32, 335.0, 235.0, 5.0), 8);
+        // A prime count in a square can't fill its rows evenly without
+        // stretching the cells, so it leaves a gap instead: 3 by 3.
+        assert_eq!(grid_columns(7, 200.0, 200.0, 5.0), 3);
+        assert_eq!(grid_columns(1, 50.0, 50.0, 5.0), 1);
     }
 
     #[test]

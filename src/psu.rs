@@ -15,9 +15,8 @@ pub struct PsuSample {
     /// 3.3 V rails. What the unit draws from the wall is more, by its
     /// efficiency, and the driver doesn't report it.
     pub output_w: f32,
-    /// The VRM temperature, and the critical one that tops its scale.
+    /// The VRM temperature.
     pub temperature_c: Option<f32>,
-    pub critical_c: Option<f32>,
 }
 
 /// USB product ids, from the device table of the kernel's
@@ -78,7 +77,6 @@ impl CorsairPsu {
             rating_w: self.model.map(|(_, watts)| watts),
             output_w: (read("power1_input")? / 1_000_000.0) as f32,
             temperature_c: celsius("temp1_input"),
-            critical_c: celsius("temp1_crit"),
         })
     }
 }
@@ -120,7 +118,6 @@ mod tests {
         write("hwmon4/name", "corsairpsu\n");
         write("hwmon4/power1_input", "114000000\n");
         write("hwmon4/temp1_input", "40250\n");
-        write("hwmon4/temp1_crit", "70000\n");
         let hid = root.join("devices/0003:1B1C:1C0C.000C");
         std::fs::create_dir_all(&hid).expect("target/ is writable");
         std::os::unix::fs::symlink(&hid, root.join("hwmon4/device")).expect("target/ is writable");
@@ -135,6 +132,5 @@ mod tests {
         assert_eq!(sample.rating_w, Some(850.0));
         assert_eq!(sample.output_w, 114.0);
         assert_eq!(sample.temperature_c, Some(40.25));
-        assert_eq!(sample.critical_c, Some(70.0));
     }
 }

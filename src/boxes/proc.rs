@@ -17,10 +17,10 @@ use crate::history::History;
 use crate::keys;
 use crate::procs::{Fold, Layout, ProcessTable, SortColumn, SortOrder};
 use crate::sample::{ProcessList, ProcessSample};
-use crate::theme::Theme;
+use crate::theme::{Fonts, Theme};
 use crate::ui::{
-    Notice, ROW_HEIGHT, action_button, button, bytes, chars, duration, panel, scaled, share,
-    short_bytes,
+    Notice, ROW_HEIGHT, action_button, button, bytes, chars, duration, heading, scaled, share,
+    short_bytes, tile,
 };
 
 const PAGE_ROWS: usize = 20;
@@ -813,7 +813,7 @@ impl ProcessBox {
                         .py_1()
                         .flex()
                         .flex_col()
-                        .bg(theme.background)
+                        .bg(theme.surface)
                         .border_1()
                         .border_color(theme.proc_box)
                         .rounded_md()
@@ -946,55 +946,81 @@ impl Render for ProcessBox {
             Layout::Flat => "",
             Layout::Tree => "tree · ",
         };
-        panel(
-            &theme,
-            "proc",
-            theme.proc_box,
-            format!("{layout}{} by {}", direction(sort), sort.column.label()),
-        )
-        .flex_1()
-        .key_context(self.mode.key_context())
-        .track_focus(&self.focus_handle)
-        .on_action(cx.listener(Self::select_next))
-        .on_action(cx.listener(Self::select_previous))
-        .on_action(cx.listener(Self::page_down))
-        .on_action(cx.listener(Self::page_up))
-        .on_action(cx.listener(Self::select_first))
-        .on_action(cx.listener(Self::select_last))
-        .on_action(cx.listener(Self::sort_next))
-        .on_action(cx.listener(Self::sort_previous))
-        .on_action(cx.listener(Self::reverse_sort))
-        .on_action(cx.listener(Self::start_filter))
-        .on_action(cx.listener(Self::clear_filter))
-        .on_action(cx.listener(Self::commit_filter))
-        .on_action(cx.listener(Self::terminate))
-        .on_action(cx.listener(Self::kill))
-        .on_action(cx.listener(Self::confirm))
-        .on_action(cx.listener(Self::cancel))
-        .on_action(cx.listener(Self::toggle_tree))
-        .on_action(cx.listener(Self::toggle_fold))
-        .on_action(cx.listener(Self::toggle_detail))
-        .on_key_down(cx.listener(Self::filter_key_down))
-        .children(
-            self.detail
-                .as_ref()
-                .map(|detail| self.render_detail(detail, &theme, cx)),
-        )
-        .child(self.render_header(&theme, cx))
-        .child(
-            uniform_list(
-                "processes",
-                self.table.len(),
-                cx.processor(|this, range, _window, cx| this.render_rows(range, cx)),
+        let mono = cx.global::<Fonts>().mono.clone();
+        tile(&theme)
+            .flex_1()
+            .gap_1()
+            .child(
+                div()
+                    .flex()
+                    .justify_between()
+                    .items_center()
+                    .gap_2()
+                    .pb_1()
+                    .child(heading(&theme, theme.proc_box, "Processes"))
+                    .child(
+                        div()
+                            .flex_shrink_0()
+                            .text_size(px(12.0))
+                            .text_color(theme.muted)
+                            .child(format!(
+                                "{layout}{} by {}",
+                                direction(sort),
+                                sort.column.label()
+                            )),
+                    ),
             )
-            .track_scroll(self.scroll_handle.clone())
-            .flex_1(),
-        )
-        .child(self.render_footer(&theme))
-        .children(match &self.mode {
-            Mode::Menu(menu) => Some(self.render_menu(menu, &theme, cx)),
-            _ => None,
-        })
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_h_0()
+                    .font_family(mono)
+                    .text_xs()
+                    .key_context(self.mode.key_context())
+                    .track_focus(&self.focus_handle)
+                    .on_action(cx.listener(Self::select_next))
+                    .on_action(cx.listener(Self::select_previous))
+                    .on_action(cx.listener(Self::page_down))
+                    .on_action(cx.listener(Self::page_up))
+                    .on_action(cx.listener(Self::select_first))
+                    .on_action(cx.listener(Self::select_last))
+                    .on_action(cx.listener(Self::sort_next))
+                    .on_action(cx.listener(Self::sort_previous))
+                    .on_action(cx.listener(Self::reverse_sort))
+                    .on_action(cx.listener(Self::start_filter))
+                    .on_action(cx.listener(Self::clear_filter))
+                    .on_action(cx.listener(Self::commit_filter))
+                    .on_action(cx.listener(Self::terminate))
+                    .on_action(cx.listener(Self::kill))
+                    .on_action(cx.listener(Self::confirm))
+                    .on_action(cx.listener(Self::cancel))
+                    .on_action(cx.listener(Self::toggle_tree))
+                    .on_action(cx.listener(Self::toggle_fold))
+                    .on_action(cx.listener(Self::toggle_detail))
+                    .on_key_down(cx.listener(Self::filter_key_down))
+                    .children(
+                        self.detail
+                            .as_ref()
+                            .map(|detail| self.render_detail(detail, &theme, cx)),
+                    )
+                    .child(self.render_header(&theme, cx))
+                    .child(
+                        uniform_list(
+                            "processes",
+                            self.table.len(),
+                            cx.processor(|this, range, _window, cx| this.render_rows(range, cx)),
+                        )
+                        .track_scroll(self.scroll_handle.clone())
+                        .flex_1(),
+                    )
+                    .child(self.render_footer(&theme))
+                    .children(match &self.mode {
+                        Mode::Menu(menu) => Some(self.render_menu(menu, &theme, cx)),
+                        _ => None,
+                    }),
+            )
     }
 }
 
