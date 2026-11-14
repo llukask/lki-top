@@ -58,7 +58,10 @@ pub fn gpu_tile(gpus: &[GpuSample], psu: Option<&PsuSample>, theme: &Theme) -> O
     let usage =
         |gpu: &GpuSample, size| figure(theme, size, format!("{:.0}", gpu.usage * 100.0), "%");
 
-    let tile = tile(theme);
+    // Spread with `justify_between` rather than a growing spacer: gpui
+    // counts an empty `flex_1` child as tens of pixels tall when it sizes
+    // the row to its content, which made the whole row taller.
+    let tile = tile(theme).justify_between();
     match (gpus, psu) {
         ([], None) => None,
         ([], Some(psu)) => {
@@ -78,34 +81,49 @@ pub fn gpu_tile(gpus: &[GpuSample], psu: Option<&PsuSample>, theme: &Theme) -> O
                     .map(|celsius| fact_line(theme, "Temperature", format!("{celsius:.0} °C"))),
             );
             Some(
-                tile.child(label(psu.model.unwrap_or("Power supply").to_owned()))
-                    .child(figure(theme, 40.0, format!("{:.0}", psu.output_w), "W"))
-                    .child(div().flex_1())
-                    .child(facts(lines)),
+                tile.child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap_3()
+                        .child(label(psu.model.unwrap_or("Power supply").to_owned()))
+                        .child(figure(theme, 40.0, format!("{:.0}", psu.output_w), "W")),
+                )
+                .child(facts(lines)),
             )
         }
         ([gpu], _) => {
             let mut lines = gpu_facts(gpu);
             lines.extend(psu_line);
             Some(
-                tile.child(label("GPU".to_owned()))
-                    .child(usage(gpu, 40.0))
-                    .child(div().flex_1())
-                    .child(facts(lines)),
+                tile.child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap_3()
+                        .child(label("GPU".to_owned()))
+                        .child(usage(gpu, 40.0)),
+                )
+                .child(facts(lines)),
             )
         }
         // Several GPUs share the height, each with its facts.
         (gpus, _) => Some(
-            tile.children(gpus.iter().enumerate().map(|(index, gpu)| {
+            tile.child(
                 div()
                     .flex()
                     .flex_col()
-                    .gap_2()
-                    .child(label(format!("GPU {index}")))
-                    .child(usage(gpu, 28.0))
-                    .child(facts(gpu_facts(gpu)))
-            }))
-            .child(div().flex_1())
+                    .gap_3()
+                    .children(gpus.iter().enumerate().map(|(index, gpu)| {
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap_2()
+                            .child(label(format!("GPU {index}")))
+                            .child(usage(gpu, 28.0))
+                            .child(facts(gpu_facts(gpu)))
+                    })),
+            )
             .children(psu_line),
         ),
     }

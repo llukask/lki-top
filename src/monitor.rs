@@ -378,6 +378,9 @@ impl Monitor {
             .child(
                 row()
                     .flex_1()
+                    // Room for the CPU figure and some of its graph, which
+                    // would otherwise go first in a short window.
+                    .min_h(px(190.0))
                     .child(self.cpu.render(snapshot, theme).w(relative(0.62)))
                     .child(threads_tile(snapshot, theme).flex_1()),
             )

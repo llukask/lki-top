@@ -11,8 +11,9 @@ use crate::theme::Theme;
 use crate::ui::{bytes, bytes_in, fact_line, figure, heading, marker, marker_space, share, tile};
 
 /// The narrowest a legend entry gets before the legend goes down to one
-/// entry a line: room for `Available` and `55.5 GiB`.
-const LEGEND_ENTRY_WIDTH: f32 = 140.0;
+/// entry a line. Room for `Cached  55.5 GiB`; a longer label like
+/// `Available` truncates a little rather than make the tile taller.
+const LEGEND_ENTRY_WIDTH: f32 = 128.0;
 
 pub fn memory_tile(memory: MemorySample, theme: &Theme) -> Div {
     let (used, unit) = bytes_in(memory.used, memory.total);
@@ -58,6 +59,7 @@ pub fn memory_tile(memory: MemorySample, theme: &Theme) -> Div {
             fact_line(theme, label, stat.amount(memory))
                 .flex_1()
                 .flex_basis(px(LEGEND_ENTRY_WIDTH))
+                .min_w_0()
         });
 
     tile(theme)
@@ -69,7 +71,7 @@ pub fn memory_tile(memory: MemorySample, theme: &Theme) -> Div {
             div()
                 .flex()
                 .flex_wrap()
-                .gap_x_4()
+                .gap_x_3()
                 .gap_y_1p5()
                 .children(legend),
         )
