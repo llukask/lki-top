@@ -9,13 +9,13 @@ use crate::graph::{GraphStyle, Grow, graph, meter};
 use crate::history::History;
 use crate::sample::{DiskSample, Snapshot};
 use crate::theme::{Gradient, Theme};
-use crate::ui::{bytes, bytes_in, heading, scaled, share, tile};
+use crate::ui::{bytes, bytes_in, graph_label, heading, scaled, share, tile};
 
 /// Samples each disk's I/O graph shows. The graphs are narrow, so fewer
 /// samples than the network graph keep single bursts readable.
 const DISK_IO_WINDOW: usize = 60;
 /// Columns narrower than this scroll sideways instead of squeezing.
-const MIN_COLUMN_WIDTH: f32 = 170.0;
+const MIN_COLUMN_WIDTH: f32 = 190.0;
 
 pub struct DiskBox {
     /// Read and write rates per mount point, for the disks currently
@@ -112,26 +112,24 @@ fn render_disk(disk: &DiskSample, io: Option<&DiskIo>, theme: &Theme) -> Div {
     // The floor keeps a disk that only sees the odd log write from
     // looking busy.
     const FLOOR: f32 = 1_048_576.0;
-    let (read, write) = io.map_or_else(Default::default, |io| {
-        (
-            scaled(&io.read, DISK_IO_WINDOW, FLOOR).0,
-            scaled(&io.write, DISK_IO_WINDOW, FLOOR).0,
-        )
-    });
+    let ((read, read_peak), (write, write_peak)) =
+        io.map_or(((Vec::new(), FLOOR), (Vec::new(), FLOOR)), |io| {
+            (
+                scaled(&io.read, DISK_IO_WINDOW, FLOOR),
+                scaled(&io.write, DISK_IO_WINDOW, FLOOR),
+            )
+        });
     let style = |grow| GraphStyle::small(grow).fitted(DISK_IO_WINDOW);
     let (used, unit) = bytes_in(disk.used, disk.total);
     let (total, _) = bytes_in(disk.total, disk.total);
-    let rate = |label: &'static str, value: f64, gradient: Gradient| {
+    // The series name and its current rate. The scale goes on the same
+    // line, so a column stays two lines shorter than with separate ones.
+    let series = |label: &'static str, value: f64, gradient: Gradient| {
         div()
             .flex()
-            .justify_between()
             .gap_2()
             .child(div().text_color(gradient.at(0.9)).child(label))
-            .child(
-                div()
-                    .text_color(theme.muted)
-                    .child(format!("{}/s", bytes(value as u64))),
-            )
+            .child(format!("{}/s", bytes(value as u64)))
     };
     div()
         .flex()
@@ -173,6 +171,12 @@ fn render_disk(disk: &DiskSample, io: Option<&DiskIo>, theme: &Theme) -> Div {
                 .flex_col()
                 .flex_1()
                 .min_h_0()
+                .gap_1()
+                .child(graph_label(
+                    theme,
+                    series("read", disk.read_per_sec, theme.download),
+                    read_peak,
+                ))
                 .child(
                     div()
                         .flex_1()
@@ -182,14 +186,11 @@ fn render_disk(disk: &DiskSample, io: Option<&DiskIo>, theme: &Theme) -> Div {
                     div()
                         .flex_1()
                         .child(graph(write, theme.upload, style(Grow::Down))),
-                ),
-        )
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .text_size(px(12.0))
-                .child(rate("read", disk.read_per_sec, theme.download))
-                .child(rate("write", disk.write_per_sec, theme.upload)),
+                )
+                .child(graph_label(
+                    theme,
+                    series("write", disk.write_per_sec, theme.upload),
+                    write_peak,
+                )),
         )
 }

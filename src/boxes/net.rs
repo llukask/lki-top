@@ -10,7 +10,7 @@ use crate::history::History;
 use crate::monitor::{NextInterface, PreviousInterface};
 use crate::sample::{Snapshot, Traffic};
 use crate::theme::{Gradient, Theme};
-use crate::ui::{action_button, bytes, bytes_in, figure, heading, scaled, tile};
+use crate::ui::{action_button, bytes, bytes_in, figure, graph_label, heading, scaled, tile};
 
 const HISTORY_LEN: usize = 600;
 /// Samples the network graphs show, stretched to their width. The
@@ -150,7 +150,7 @@ impl NetBox {
             None => (Vec::new(), FLOOR, Vec::new(), FLOOR),
         };
 
-        let rate = |label: &'static str, rate: f64, peak: f32, total: u64, gradient: Gradient| {
+        let rate = |label: &'static str, rate: f64, total: u64, gradient: Gradient| {
             let (value, unit) = bytes_in(rate as u64, rate as u64);
             div()
                 .flex()
@@ -168,17 +168,14 @@ impl NetBox {
                 .child(figure(theme, 24.0, value, &format!("{unit}/s")))
                 .child(
                     div()
-                        .flex()
-                        .flex_col()
+                        .truncate()
                         .text_size(px(12.0))
                         .text_color(theme.muted)
-                        .child(
-                            div()
-                                .truncate()
-                                .child(format!("top {}/s", bytes(peak as u64))),
-                        )
-                        .child(div().truncate().child(format!("total {}", bytes(total)))),
+                        .child(format!("total {}", bytes(total))),
                 )
+        };
+        let series = |label: &'static str, gradient: Gradient| {
+            div().text_color(gradient.at(0.9)).child(label)
         };
 
         let switcher = div()
@@ -209,14 +206,12 @@ impl NetBox {
                     .child(rate(
                         "Down",
                         traffic.rx_per_sec,
-                        rx_peak,
                         traffic.rx_total,
                         theme.download,
                     ))
                     .child(rate(
                         "Up",
                         traffic.tx_per_sec,
-                        tx_peak,
                         traffic.tx_total,
                         theme.upload,
                     )),
@@ -227,6 +222,26 @@ impl NetBox {
                     .flex_col()
                     .flex_1()
                     .min_h_0()
+                    .gap_1()
+                    // Both labels share one line, under the figures they
+                    // belong to. A line each would leave the graph, in a
+                    // row only as tall as its content, a few pixels high.
+                    .child(
+                        div()
+                            .flex()
+                            .flex_shrink_0()
+                            .gap_5()
+                            .child(
+                                graph_label(theme, series("down", theme.download), rx_peak)
+                                    .flex_1()
+                                    .min_w_0(),
+                            )
+                            .child(
+                                graph_label(theme, series("up", theme.upload), tx_peak)
+                                    .flex_1()
+                                    .min_w_0(),
+                            ),
+                    )
                     .child(div().flex_1().child(graph(
                         rx,
                         theme.download,
