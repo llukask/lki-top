@@ -124,7 +124,8 @@ fn render_disk(disk: &DiskSample, io: Option<&DiskIo>, theme: &Theme) -> Div {
     let rate = |label: &'static str, value: f64, gradient: Gradient| {
         div()
             .flex()
-            .gap_1()
+            .justify_between()
+            .gap_2()
             .child(div().text_color(gradient.at(0.9)).child(label))
             .child(
                 div()
@@ -137,6 +138,7 @@ fn render_disk(disk: &DiskSample, io: Option<&DiskIo>, theme: &Theme) -> Div {
         .flex_col()
         .flex_1()
         .min_w(px(MIN_COLUMN_WIDTH))
+        .overflow_hidden()
         .gap_2()
         .child(
             div()
@@ -185,8 +187,7 @@ fn render_disk(disk: &DiskSample, io: Option<&DiskIo>, theme: &Theme) -> Div {
         .child(
             div()
                 .flex()
-                .justify_between()
-                .gap_2()
+                .flex_col()
                 .text_size(px(12.0))
                 .child(rate("read", disk.read_per_sec, theme.download))
                 .child(rate("write", disk.write_per_sec, theme.upload)),

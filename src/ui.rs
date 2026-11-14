@@ -46,22 +46,27 @@ pub fn tile(theme: &Theme) -> Div {
 /// A tile's small heading in its box color, the way the theme asks for
 /// it (see [`Headings`]).
 pub fn heading(theme: &Theme, accent: Hsla, text: impl Into<SharedString>) -> Div {
-    let label = div()
+    let (marker, color) = match theme.headings {
+        Headings::Tinted => (None, accent),
+        Headings::Marked => (Some(marker(accent)), theme.muted),
+    };
+    // The label truncates inside a row of its own: gpui lays truncated
+    // text out at its narrowest when its width comes from a column's
+    // stretch, which leaves only the ellipsis.
+    div()
+        .flex()
+        .items_center()
+        .gap_2()
         .min_w_0()
-        .truncate()
-        .font_weight(FontWeight::MEDIUM)
-        .child(text.into());
-    match theme.headings {
-        Headings::Tinted => label.text_color(accent),
-        Headings::Marked => div()
-            .flex()
-            .items_center()
-            .gap_2()
-            .min_w_0()
-            .text_color(theme.muted)
-            .child(marker(accent))
-            .child(label),
-    }
+        .text_color(color)
+        .children(marker)
+        .child(
+            div()
+                .min_w_0()
+                .truncate()
+                .font_weight(FontWeight::MEDIUM)
+                .child(text.into()),
+        )
 }
 
 /// A small square of color, for a heading or a legend entry.
