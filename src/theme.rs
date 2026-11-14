@@ -156,7 +156,7 @@ pub enum Headings {
 /// How far a tile's surface sits from the window's ground, as a share of
 /// the way from the background color to the text color. Tuned by eye on
 /// the built-in themes.
-const RAISE: f32 = 0.06;
+const RAISE: f32 = 0.07;
 
 #[derive(Debug, Clone)]
 pub struct Theme {
