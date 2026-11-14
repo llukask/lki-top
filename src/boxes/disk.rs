@@ -9,13 +9,13 @@ use crate::graph::{GraphStyle, Grow, graph, meter};
 use crate::history::History;
 use crate::sample::{DiskSample, Snapshot};
 use crate::theme::{Gradient, Theme};
-use crate::ui::{bytes, bytes_in, graph_label, heading, scaled, share, tile};
+use crate::ui::{bytes, bytes_in, fact_line, graph_label, heading, scaled, share, tile};
 
 /// Samples each disk's I/O graph shows. The graphs are narrow, so fewer
 /// samples than the network graph keep single bursts readable.
 const DISK_IO_WINDOW: usize = 60;
 /// Columns narrower than this scroll sideways instead of squeezing.
-const MIN_COLUMN_WIDTH: f32 = 190.0;
+const MIN_COLUMN_WIDTH: f32 = 170.0;
 
 pub struct DiskBox {
     /// Read and write rates per mount point, for the disks currently
@@ -122,14 +122,14 @@ fn render_disk(disk: &DiskSample, io: Option<&DiskIo>, theme: &Theme) -> Div {
     let style = |grow| GraphStyle::small(grow).fitted(DISK_IO_WINDOW);
     let (used, unit) = bytes_in(disk.used, disk.total);
     let (total, _) = bytes_in(disk.total, disk.total);
-    // The series name and its current rate. The scale goes on the same
-    // line, so a column stays two lines shorter than with separate ones.
-    let series = |label: &'static str, value: f64, gradient: Gradient| {
-        div()
-            .flex()
-            .gap_2()
-            .child(div().text_color(gradient.at(0.9)).child(label))
-            .child(format!("{}/s", bytes(value as u64)))
+    let name =
+        |label: &'static str, gradient: Gradient| div().text_color(gradient.at(0.9)).child(label);
+    let rate = |label: &'static str, value: f64, gradient: Gradient| {
+        fact_line(
+            theme,
+            name(label, gradient),
+            format!("{}/s", bytes(value as u64)),
+        )
     };
     div()
         .flex()
@@ -171,10 +171,13 @@ fn render_disk(disk: &DiskSample, io: Option<&DiskIo>, theme: &Theme) -> Div {
                 .flex_col()
                 .flex_1()
                 .min_h_0()
+                // In a short tile the graphs and their labels give way
+                // to the rates below instead of running into them.
+                .overflow_hidden()
                 .gap_1()
                 .child(graph_label(
                     theme,
-                    series("read", disk.read_per_sec, theme.download),
+                    name("read graph", theme.download),
                     read_peak,
                 ))
                 .child(
@@ -189,8 +192,17 @@ fn render_disk(disk: &DiskSample, io: Option<&DiskIo>, theme: &Theme) -> Div {
                 )
                 .child(graph_label(
                     theme,
-                    series("write", disk.write_per_sec, theme.upload),
+                    name("write graph", theme.upload),
                     write_peak,
                 )),
+        )
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .flex_shrink_0()
+                .text_size(px(12.0))
+                .child(rate("reading now", disk.read_per_sec, theme.download))
+                .child(rate("writing now", disk.write_per_sec, theme.upload)),
         )
 }

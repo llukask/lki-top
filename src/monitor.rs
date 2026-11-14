@@ -388,7 +388,11 @@ impl Monitor {
                 row()
                     .flex_shrink_0()
                     .child(memory_tile(snapshot.memory, theme).flex_1())
-                    .child(self.net.render(snapshot, theme).flex_1())
+                    .child(
+                        self.net
+                            .render(snapshot, theme, self.rates.graph_interval())
+                            .flex_1(),
+                    )
                     .children(
                         gpu_tile(&snapshot.gpus, snapshot.psu.as_ref(), theme)
                             .map(|tile| tile.w(relative(0.25)).min_w(px(210.0))),

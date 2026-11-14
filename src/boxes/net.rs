@@ -2,6 +2,7 @@
 //! for the physical interfaces together or for one interface.
 
 use std::collections::HashMap;
+use std::time::Duration;
 
 use gpui::{Div, FontWeight, div, prelude::*, px};
 
@@ -15,11 +16,15 @@ use crate::ui::{action_button, bytes, bytes_in, figure, graph_label, heading, sc
 const HISTORY_LEN: usize = 600;
 /// Samples the network graphs show, stretched to their width. The
 /// graphs scale to the peak of what they show, so the window has to be
-/// known up front for the "Top" label to name that same peak.
+/// known up front for the peak reading to cover those same samples.
 const NETWORK_WINDOW: usize = 120;
 /// Keeps an idle link from blowing a few bytes of background chatter up
 /// to full height.
 const FLOOR: f32 = 10_240.0;
+/// Each of the two graphs is at least this tall. Their row of tiles is
+/// only as tall as its content, so without a minimum the graphs get
+/// whatever the memory and GPU tiles happen to leave.
+const GRAPH_MIN_HEIGHT: f32 = 28.0;
 
 /// Which traffic the box shows.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -138,19 +143,30 @@ impl NetBox {
 
     /// The rates as figures, each with its recent peak and its total,
     /// over download and upload graphs mirrored on one baseline.
-    pub fn render(&self, snapshot: &Snapshot, theme: &Theme) -> Div {
+    ///
+    /// `graph_interval` is the time between two samples, which turns the
+    /// graphs' window into the seconds the peak reading names.
+    pub fn render(&self, snapshot: &Snapshot, theme: &Theme, graph_interval: Duration) -> Div {
         let shown = self.shown();
         let traffic = shown.traffic(snapshot).unwrap_or_default();
-        let (rx, rx_peak, tx, tx_peak) = match self.histories.get(shown) {
-            Some(histories) => {
-                let (rx, rx_peak) = scaled(&histories.rx, NETWORK_WINDOW, FLOOR);
-                let (tx, tx_peak) = scaled(&histories.tx, NETWORK_WINDOW, FLOOR);
-                (rx, rx_peak, tx, tx_peak)
-            }
-            None => (Vec::new(), FLOOR, Vec::new(), FLOOR),
+        let histories = self.histories.get(shown);
+        let series = |history: fn(&Histories) -> &History| {
+            histories.map_or((Vec::new(), FLOOR, 0.0), |histories| {
+                let history = history(histories);
+                let (values, full_scale) = scaled(history, NETWORK_WINDOW, FLOOR);
+                // The graph's scale stops at the floor, the peak reading
+                // does not: an idle link peaks at what it really carried.
+                let peak = history.tail(NETWORK_WINDOW).fold(0.0, f32::max);
+                (values, full_scale, peak)
+            })
         };
+        let (rx, rx_scale, rx_peak) = series(|histories| &histories.rx);
+        let (tx, tx_scale, tx_peak) = series(|histories| &histories.tx);
+        let window = (graph_interval * NETWORK_WINDOW as u32)
+            .as_secs_f32()
+            .round();
 
-        let rate = |label: &'static str, rate: f64, total: u64, gradient: Gradient| {
+        let rate = |label: &'static str, rate: f64, peak: f32, total: u64, gradient: Gradient| {
             let (value, unit) = bytes_in(rate as u64, rate as u64);
             div()
                 .flex()
@@ -168,13 +184,21 @@ impl NetBox {
                 .child(figure(theme, 24.0, value, &format!("{unit}/s")))
                 .child(
                     div()
-                        .truncate()
+                        .flex()
+                        .flex_col()
                         .text_size(px(12.0))
                         .text_color(theme.muted)
-                        .child(format!("total {}", bytes(total))),
+                        .child(
+                            div()
+                                .truncate()
+                                // Value first, so a narrow tile cuts the
+                                // explanation short and keeps the number.
+                                .child(format!("{}/s peak, {window} s", bytes(peak as u64))),
+                        )
+                        .child(div().truncate().child(format!("total {}", bytes(total)))),
                 )
         };
-        let series = |label: &'static str, gradient: Gradient| {
+        let graph_name = |label: &'static str, gradient: Gradient| {
             div().text_color(gradient.at(0.9)).child(label)
         };
 
@@ -206,12 +230,14 @@ impl NetBox {
                     .child(rate(
                         "Down",
                         traffic.rx_per_sec,
+                        rx_peak,
                         traffic.rx_total,
                         theme.download,
                     ))
                     .child(rate(
                         "Up",
                         traffic.tx_per_sec,
+                        tx_peak,
                         traffic.tx_total,
                         theme.upload,
                     )),
@@ -224,31 +250,30 @@ impl NetBox {
                     .min_h_0()
                     .gap_1()
                     // Both labels share one line, under the figures they
-                    // belong to. A line each would leave the graph, in a
-                    // row only as tall as its content, a few pixels high.
+                    // belong to, which leaves the height to the graphs.
                     .child(
                         div()
                             .flex()
                             .flex_shrink_0()
                             .gap_5()
                             .child(
-                                graph_label(theme, series("down", theme.download), rx_peak)
+                                graph_label(theme, graph_name("down", theme.download), rx_scale)
                                     .flex_1()
                                     .min_w_0(),
                             )
                             .child(
-                                graph_label(theme, series("up", theme.upload), tx_peak)
+                                graph_label(theme, graph_name("up", theme.upload), tx_scale)
                                     .flex_1()
                                     .min_w_0(),
                             ),
                     )
-                    .child(div().flex_1().child(graph(
+                    .child(div().flex_1().min_h(px(GRAPH_MIN_HEIGHT)).child(graph(
                         rx,
                         theme.download,
                         GraphStyle::large(Grow::Up, theme.grid).fitted(NETWORK_WINDOW),
                     )))
                     .child(div().h(px(1.0)).bg(theme.faint))
-                    .child(div().flex_1().child(graph(
+                    .child(div().flex_1().min_h(px(GRAPH_MIN_HEIGHT)).child(graph(
                         tx,
                         theme.upload,
                         GraphStyle::large(Grow::Down, theme.grid).fitted(NETWORK_WINDOW),

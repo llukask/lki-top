@@ -220,8 +220,8 @@ impl Notice {
 }
 
 /// The line beside a graph that is scaled to its own recent peak: what
-/// the graph shows on the left, and on the right the rate its full
-/// height stands for. Without it the height of a spike says nothing.
+/// the graph shows on the left, and on the right the range of rates its
+/// height covers. Without it the height of a spike says nothing.
 pub fn graph_label(theme: &Theme, series: impl IntoElement, full_scale: f32) -> Div {
     div()
         .flex()
@@ -234,7 +234,7 @@ pub fn graph_label(theme: &Theme, series: impl IntoElement, full_scale: f32) -> 
             div()
                 .flex_shrink_0()
                 .text_color(theme.muted)
-                .child(format!("max {}/s", short_bytes(full_scale as u64))),
+                .child(format!("0 to {}/s", bytes(full_scale as u64))),
         )
 }
 
