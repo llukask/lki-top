@@ -3,24 +3,19 @@
 //! hold GPUs, a power supply, both or, when it would be empty, not be
 //! there at all.
 
-use gpui::{Div, FontWeight, div, prelude::*};
+use gpui::{Div, div, prelude::*};
 
 use crate::gpu::GpuSample;
 use crate::psu::PsuSample;
 use crate::theme::Theme;
-use crate::ui::{bytes_in, fact_line, figure, tile};
+use crate::ui::{bytes_in, fact_line, figure, heading, tile};
 
-/// Drawn in the theme's inverted colors, so the one tile that isn't
-/// about the CPU, memory, network or disks stands apart. The figures sit
-/// at the top and the facts at the bottom, with the slack between them.
+/// The figures sit at the top and the facts at the bottom, with the
+/// slack between them.
 pub fn gpu_tile(gpus: &[GpuSample], psu: Option<&PsuSample>, theme: &Theme) -> Option<Div> {
-    let theme = &theme.inverted();
-    let label = |text: String| {
-        div()
-            .font_weight(FontWeight::MEDIUM)
-            .text_color(theme.muted)
-            .child(text)
-    };
+    // btop themes have no color for a GPU box. btop draws the GPU inside
+    // the cpu box, so the heading takes that box's color.
+    let label = |text: String| heading(theme, theme.cpu_box, text);
     let facts = |lines: Vec<Div>| div().flex().flex_col().gap_1().children(lines);
     let gpu_facts = |gpu: &GpuSample| {
         let (used, unit) = bytes_in(gpu.vram_used, gpu.vram_total);
