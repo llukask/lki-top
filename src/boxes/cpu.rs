@@ -1,5 +1,5 @@
 //! The CPU tile, with total usage over time, and the threads tile, with
-//! the current usage of each logical core.
+//! each logical core's recent usage.
 
 use gpui::{Div, div, prelude::*, px};
 
@@ -12,22 +12,35 @@ use crate::ui::{TILE_PADDING, TILE_RADIUS, figure, heading, reading, tile};
 /// Ten minutes at one sample a second, wider than any graph on a 4K
 /// screen at 4 px per sample.
 const HISTORY_LEN: usize = 600;
+/// Per-core history: 300 samples fill a 600 px cell at the 2 px per
+/// sample of [`core_grid`]. Cells only get that wide with a handful of
+/// cores on a large screen; narrower cells show the newest part.
+const CORE_HISTORY_LEN: usize = 300;
 /// A core counts as busy in the threads tile's summary from here on.
 const BUSY: f32 = 0.7;
 
 pub struct CpuBox {
     total: History,
+    /// One per logical core, created with the first snapshot.
+    cores: Vec<History>,
 }
 
 impl CpuBox {
     pub fn new() -> Self {
         Self {
             total: History::new(HISTORY_LEN),
+            cores: Vec::new(),
         }
     }
 
     pub fn ingest(&mut self, snapshot: &Snapshot) {
         self.total.push(snapshot.cpu.total);
+        let cores = &snapshot.cpu.per_core;
+        self.cores
+            .resize_with(cores.len(), || History::new(CORE_HISTORY_LEN));
+        for (history, &usage) in self.cores.iter_mut().zip(cores) {
+            history.push(usage);
+        }
     }
 
     /// The total as a large figure over its history graph, which runs to
@@ -85,6 +98,46 @@ impl CpuBox {
                 GraphStyle::large(Grow::Up, theme.grid),
             )))
     }
+
+    /// One sparkline per logical core.
+    ///
+    /// TODO: the cells carry no core number or percentage. At 32 cores
+    /// a cell is about 40 px wide, too small for text that doesn't cover
+    /// the line; a tooltip per cell could bring them back.
+    pub fn render_threads(&self, snapshot: &Snapshot, theme: &Theme) -> Div {
+        let cores = &snapshot.cpu.per_core;
+        let busy = cores.iter().filter(|&&usage| usage >= BUSY).count();
+        tile(theme)
+            .child(
+                div()
+                    .flex()
+                    .justify_between()
+                    .items_center()
+                    .gap_2()
+                    .child(heading(theme, theme.cpu_box, "Threads"))
+                    .child(
+                        div()
+                            .flex_shrink_0()
+                            .text_size(px(12.0))
+                            .text_color(theme.muted)
+                            .child(format!(
+                                "{busy} of {} above {:.0}%",
+                                cores.len(),
+                                BUSY * 100.0
+                            )),
+                    ),
+            )
+            .child(
+                div().flex_1().min_h_0().child(core_grid(
+                    self.cores
+                        .iter()
+                        .map(|history| history.tail(CORE_HISTORY_LEN).collect())
+                        .collect(),
+                    theme.cpu,
+                    theme.ground,
+                )),
+            )
+    }
 }
 
 /// The CPU's model name without trademark signs, which take room in the
@@ -101,41 +154,6 @@ fn short_brand(brand: &str) -> String {
         .filter(|word| !word.is_empty())
         .collect::<Vec<_>>()
         .join(" ")
-}
-
-/// One cell per logical core.
-///
-/// TODO: per-core history sparklines and per-core percentages have no
-/// place in the cells. A tooltip per cell could bring the percentage
-/// back.
-pub fn threads_tile(snapshot: &Snapshot, theme: &Theme) -> Div {
-    let cores = &snapshot.cpu.per_core;
-    let busy = cores.iter().filter(|&&usage| usage >= BUSY).count();
-    tile(theme)
-        .child(
-            div()
-                .flex()
-                .justify_between()
-                .items_center()
-                .gap_2()
-                .child(heading(theme, theme.cpu_box, "Threads"))
-                .child(
-                    div()
-                        .flex_shrink_0()
-                        .text_size(px(12.0))
-                        .text_color(theme.muted)
-                        .child(format!(
-                            "{busy} of {} above {:.0}%",
-                            cores.len(),
-                            BUSY * 100.0
-                        )),
-                ),
-        )
-        .child(div().flex_1().min_h_0().child(core_grid(
-            cores.clone(),
-            theme.cpu,
-            theme.meter_empty,
-        )))
 }
 
 #[cfg(test)]

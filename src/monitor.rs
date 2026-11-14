@@ -13,7 +13,7 @@ use gpui::{
     SharedString, Subscription, Window, actions, div, prelude::*, px, relative,
 };
 
-use crate::boxes::cpu::{CpuBox, threads_tile};
+use crate::boxes::cpu::CpuBox;
 use crate::boxes::disk::DiskBox;
 use crate::boxes::gpu::gpu_tile;
 use crate::boxes::mem::memory_tile;
@@ -382,7 +382,7 @@ impl Monitor {
                     // would otherwise go first in a short window.
                     .min_h(px(190.0))
                     .child(self.cpu.render(snapshot, theme).w(relative(0.62)))
-                    .child(threads_tile(snapshot, theme).flex_1()),
+                    .child(self.cpu.render_threads(snapshot, theme).flex_1()),
             )
             .child(
                 row()

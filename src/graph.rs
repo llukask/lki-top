@@ -365,32 +365,49 @@ pub fn meter(fraction: f32, gradient: Gradient, track: Hsla) -> impl IntoElement
     .size_full()
 }
 
-/// Gap between the cells of [`core_grid`].
+/// Gap between the cells of [`core_grid`], narrower once there are so
+/// many cells that the gaps would eat into them.
 const CELL_GAP: f32 = 5.0;
+const CROWDED_CELL_GAP: f32 = 3.0;
+const CROWDED: usize = 64;
 const CELL_RADIUS: f32 = 6.0;
+/// How far a cell's sparkline sits inside its rounded track. gpui clips
+/// to rectangles, so without it the area fill would square off the
+/// track's bottom corners.
+const CELL_INSET: f32 = 2.0;
 
-/// One cell per core, filled from the bottom to its usage in the color
-/// of that level. The cells fill the element whatever the core count, in
-/// as many columns as keep them closest to square (see
-/// [`grid_columns`]). That depends on the element's size, which is only
-/// known at paint time, so the cells are painted rather than laid out.
-pub fn core_grid(usage: Vec<f32>, gradient: Gradient, track: Hsla) -> impl IntoElement {
+/// One cell per core, each a sparkline of that core's recent usage on a
+/// track, colored by level like every other graph. Samples sit 2 px
+/// apart, so a wider cell shows more history; pass as much history as
+/// the widest cell can show.
+///
+/// The cells fill the element whatever the core count, in as many
+/// columns as keep them closest to square (see [`grid_columns`]). That
+/// depends on the element's size, which is only known at paint time, so
+/// the cells are painted rather than laid out.
+pub fn core_grid(cores: Vec<Vec<f32>>, gradient: Gradient, track: Hsla) -> impl IntoElement {
+    let style = GraphStyle::small(Grow::Up);
     canvas(
         |_, _, _| {},
         move |bounds: Bounds<Pixels>, (), window: &mut Window, _| {
             let (width, height) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
-            if usage.is_empty() || width <= 0.0 || height <= 0.0 {
+            if cores.is_empty() || width <= 0.0 || height <= 0.0 {
                 return;
             }
-            let columns = grid_columns(usage.len(), width, height, CELL_GAP);
-            let rows = usage.len().div_ceil(columns);
-            let cell_width = (width - (columns - 1) as f32 * CELL_GAP) / columns as f32;
-            let cell_height = (height - (rows - 1) as f32 * CELL_GAP) / rows as f32;
+            let gap = if cores.len() > CROWDED {
+                CROWDED_CELL_GAP
+            } else {
+                CELL_GAP
+            };
+            let columns = grid_columns(cores.len(), width, height, gap);
+            let rows = cores.len().div_ceil(columns);
+            let cell_width = (width - (columns - 1) as f32 * gap) / columns as f32;
+            let cell_height = (height - (rows - 1) as f32 * gap) / rows as f32;
             let radius = CELL_RADIUS.min(cell_width / 2.0).min(cell_height / 2.0);
-            for (index, &level) in usage.iter().enumerate() {
+            for (index, history) in cores.iter().enumerate() {
                 let (column, row) = (index % columns, index / columns);
-                let left = f32::from(bounds.origin.x) + column as f32 * (cell_width + CELL_GAP);
-                let top = f32::from(bounds.origin.y) + row as f32 * (cell_height + CELL_GAP);
+                let left = f32::from(bounds.origin.x) + column as f32 * (cell_width + gap);
+                let top = f32::from(bounds.origin.y) + row as f32 * (cell_height + gap);
                 window.paint_quad(
                     fill(
                         Bounds::new(
@@ -401,27 +418,14 @@ pub fn core_grid(usage: Vec<f32>, gradient: Gradient, track: Hsla) -> impl IntoE
                     )
                     .corner_radii(px(radius)),
                 );
-                // An idle core keeps a sliver, so the fill's color and
-                // baseline still show.
-                let level = level.clamp(0.0, 1.0);
-                let filled = (level * cell_height).max(2.0);
-                // Rounded like the cell at the bottom, and at the top only
-                // once the fill reaches the cell's own rounded top.
-                let mut corners = gpui::Corners::all(px(radius));
-                if filled < cell_height - radius {
-                    corners.top_left = px(0.0);
-                    corners.top_right = px(0.0);
-                }
-                window.paint_quad(
-                    fill(
-                        Bounds::new(
-                            point(px(left), px(top + cell_height - filled)),
-                            size(px(cell_width), px(filled)),
-                        ),
-                        gradient.at(level),
-                    )
-                    .corner_radii(corners),
+                let plot = Bounds::new(
+                    point(px(left + CELL_INSET), px(top + CELL_INSET)),
+                    size(
+                        px((cell_width - 2.0 * CELL_INSET).max(0.0)),
+                        px((cell_height - 2.0 * CELL_INSET).max(0.0)),
+                    ),
                 );
+                paint_graph(window, plot, history, gradient, style);
             }
         },
     )
