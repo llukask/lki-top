@@ -316,7 +316,7 @@ impl Render for Monitor {
             .flex_col()
             .gap_1()
             .p_1()
-            .bg(theme.background)
+            .bg(theme.ground)
             .text_color(theme.text)
             .text_xs()
             .font_family(self.mono.clone());
@@ -377,7 +377,7 @@ impl Render for Monitor {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .bg(theme.background.opacity(0.8))
+                    .bg(theme.ground.opacity(0.8))
                     .key_context(keys::HELP)
                     .track_focus(&focus)
                     .on_action(cx.listener(Self::close_help))

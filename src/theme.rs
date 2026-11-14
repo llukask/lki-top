@@ -111,10 +111,37 @@ const BUILT_IN: [(&str, &str); 5] = [
     ),
 ];
 
+/// WCAG relative luminance, 0 for black to 1 for white.
+fn luminance(color: Rgba) -> f32 {
+    let linear = |channel: f32| {
+        if channel <= 0.040_45 {
+            channel / 12.92
+        } else {
+            ((channel + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    0.2126 * linear(color.r) + 0.7152 * linear(color.g) + 0.0722 * linear(color.b)
+}
+
+/// How far a tile's surface sits from the window's ground, as a share of
+/// the way from the background color to the text color. Tuned by eye on
+/// the built-in themes.
+const RAISE: f32 = 0.06;
+
 #[derive(Debug, Clone)]
 pub struct Theme {
     pub name: SharedString,
+    /// The theme's `main_bg`: one of [`Theme::ground`] and
+    /// [`Theme::surface`], whichever keeps the tiles lighter.
     pub background: Hsla,
+    /// Behind the tiles.
+    pub ground: Hsla,
+    /// The tiles themselves. btop themes have a single background color,
+    /// so this is derived: tiles always come out lighter than the ground,
+    /// which reads as raised in dark and light themes alike. A dark theme
+    /// keeps its background as the ground and lightens the tiles; a light
+    /// one keeps it on the tiles and darkens the ground.
+    pub surface: Hsla,
     pub text: Hsla,
     /// Labels and secondary text. btop themes have no color for this, so
     /// it sits between the text and background colors, which keeps it
@@ -126,7 +153,7 @@ pub struct Theme {
     pub selected_bg: Hsla,
     pub selected_fg: Hsla,
     pub meter_empty: Hsla,
-    /// Graph grid lines, halfway between the background and dividers.
+    /// Graph grid lines, halfway between the tile surface and dividers.
     pub grid: Hsla,
     pub cpu_box: Hsla,
     pub mem_box: Hsla,
@@ -199,10 +226,18 @@ impl Theme {
         } else {
             cpu
         };
+        let shifted = mix(background, text, RAISE);
+        let (ground, surface) = if luminance(background) < luminance(text) {
+            (background, shifted)
+        } else {
+            (shifted, background)
+        };
 
         Self {
             name: name.into(),
             background: background.into(),
+            ground: ground.into(),
+            surface: surface.into(),
             text: text.into(),
             muted: mix(text, background, 0.35).into(),
             faint: divider.into(),
@@ -211,7 +246,7 @@ impl Theme {
             selected_bg: color("selected_bg").into(),
             selected_fg: color("selected_fg").into(),
             meter_empty: meter_empty.into(),
-            grid: mix(background, divider, 0.5).into(),
+            grid: mix(surface, divider, 0.5).into(),
             cpu_box: color("cpu_box").into(),
             mem_box: color("mem_box").into(),
             net_box: color("net_box").into(),
@@ -406,6 +441,30 @@ mod tests {
         for (name, text) in BUILT_IN.iter().skip(1) {
             let theme = Theme::parse(*name, text);
             assert_ne!(theme.background, default.background, "{name}");
+        }
+    }
+
+    #[test]
+    fn tiles_are_lighter_than_the_ground_in_dark_and_light_themes() {
+        let dark = Theme::parse(
+            "dark",
+            "theme[main_bg]=\"#101010\"\ntheme[main_fg]=\"#e0e0e0\"\n",
+        );
+        assert_eq!(dark.ground, dark.background);
+        let light = Theme::parse(
+            "light",
+            "theme[main_bg]=\"#f0f0f0\"\ntheme[main_fg]=\"#202020\"\n",
+        );
+        assert_eq!(light.surface, light.background);
+
+        let built_in = BUILT_IN.iter().map(|(name, text)| Theme::parse(*name, text));
+        for theme in [dark, light].into_iter().chain(built_in) {
+            let lightness = |color: Hsla| luminance(color.to_rgb());
+            assert!(
+                lightness(theme.surface) > lightness(theme.ground),
+                "{}",
+                theme.name
+            );
         }
     }
 

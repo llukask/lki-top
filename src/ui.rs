@@ -41,7 +41,8 @@ pub fn panel(
         .right_0()
         .border_1()
         .border_color(accent)
-        .rounded_md();
+        .rounded_md()
+        .bg(theme.surface);
     let label = || {
         div()
             .absolute()
@@ -50,7 +51,7 @@ pub fn panel(
             .flex()
             .items_center()
             .px_1()
-            .bg(theme.background)
+            .bg(theme.surface)
             .text_color(theme.title)
     };
     div()
