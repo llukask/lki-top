@@ -4,9 +4,11 @@
   `libc::ENOATTR` on Linux, which breaks `xattr` 0.2.3, pulled in by
   gpui 0.2.2. A plain `cargo update` brings the breakage back.
 - sysinfo 0.40 is out; the code targets 0.39.
-- Column widths in the process table assume ~7.4 px per monospace
-  character at `text_xs` (`CH` in `ui.rs`). A font with a
-  different advance will make the fixed columns too wide or too narrow.
+- Column widths in the monospace parts (the full process table, the
+  detail panel, key names in the help) assume ~7.4 px per character
+  at `text_xs` (`CH` in `ui.rs`). A font with a different advance will
+  make those columns too wide or too narrow. The tiles use the
+  proportional font and don't depend on `CH`.
 - Missing compared to btop: battery.
 - The process list re-renders every row on screen once per second, and
   `ProcessTable::update` lower-cases every name and command line for
@@ -18,9 +20,11 @@
 - Graph fill opacity (`FILL_OPACITY`), line widths and the grid color
   were tuned by eye on one dark screen at scale 1.0. Not checked on
   HiDPI.
-- Themes use only part of a btop theme: `graph_text`, `proc_misc` and
-  `inactive_fg` (beyond the meter fallback) are ignored, and the
-  label color is a blend of `main_fg` and `main_bg`, not a theme key.
+- Themes use only part of a btop theme: `graph_text`, `proc_misc`,
+  the `temp_*` and `available_*` gradients, and `inactive_fg` (beyond
+  the meter fallback) are ignored. The label color, the tile surface
+  and the window ground are blends of `main_fg` and `main_bg`, not
+  theme keys.
 - GPU readings poll `gpu_busy_percent` every sample. On laptops with a
   runtime-suspended discrete AMD GPU, that read may wake the GPU and
   cost battery. Not checked; this machine is a desktop.
@@ -37,3 +41,23 @@
 - The headless driver's keyboard (wtype) and pointer (wayvnc + vncdo)
   are separate virtual devices. Mixing them works, but each click opens
   a VNC connection, about 0.5 s per click.
+- gpui layout gotchas met while building the tiles: text with
+  `truncate()` whose width comes from a column's stretch lays out as a
+  bare ellipsis (put it in a row); an empty `flex_1()` spacer counts as
+  tens of pixels when a row sizes to its content (use
+  `justify_between`); and `items_baseline()` aligns bottoms, since
+  gpui reports no baselines. `ui::figure` lifts its unit by 0.14 of
+  the size difference to fake a shared baseline, measured on Inter.
+- Below about 1280x720 the middle row's tiles push the disk tile's
+  last line (write rates) out of view, e.g. at 1100x700. The memory
+  legend goes down to one entry a line there, which makes that row
+  taller.
+- A truncated CPU name in the CPU tile's heading ends at a character
+  without a visible ellipsis in narrow windows.
+- The disk tile's "scroll for more" hint reads the scroll handle from
+  the previous frame, so it lags a resize by one sample.
+- With Inter as the sans font, hyphens in names ("rust-analyzer") look
+  wide; maybe a side effect of the `tnum` feature on the sans font.
+  Not checked against another font.
+- At 128 cores a threads cell is about 18 px square: still a readable
+  hot or cold hint, but the line is hard to follow.

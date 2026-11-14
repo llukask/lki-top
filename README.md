@@ -1,20 +1,22 @@
 # lki-top
 
-A graphical system monitor in the style of
+A graphical system monitor inspired by
 [btop](https://github.com/aristocratos/btop), built on
 [gpui](https://github.com/zed-industries/zed/tree/main/crates/gpui).
-Linux only.
+Linux only. It lays its readings out as tiles and colors them with btop
+themes.
 
 It shows:
 
-- CPU usage per core, with temperature, clock and load. Also AMD GPU
-  usage, VRAM, temperature and power, and the output power of a Corsair
-  HX…i or RM…i power supply.
-- Memory (used, available, cached, free, swap), and each disk's space
-  and read and write rates.
+- CPU usage over time, with temperature and clock, and a small graph
+  for each core. Also AMD GPU usage, VRAM, temperature and power, and
+  the output power of a Corsair HX…i or RM…i power supply.
+- Memory as one bar of used, cached and free, with swap when there is
+  some, and each disk's space and read and write rates.
 - Network traffic for the physical interfaces together, or for one
   interface.
-- Processes as a list or a tree, sorted by btop's "cpu lazy" order by
+- Processes beside the other tiles, or the full table across the window
+  (`a`). As a list or a tree, sorted by btop's "cpu lazy" order by
   default, with a filter, signals and a detail panel.
 
 ## Running
@@ -34,7 +36,8 @@ Press `?` to list every key. Each key hint on screen also works as a
 button, and right-clicking a process opens a menu.
 
 lki-top saves the theme, refresh rates, sort, tree view and network
-interface to `$XDG_CONFIG_HOME/lki-top/settings`.
+interface to `$XDG_CONFIG_HOME/lki-top/settings`. It always starts with
+the compact process list.
 
 ## Themes
 
