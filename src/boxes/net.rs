@@ -11,7 +11,7 @@ use crate::history::History;
 use crate::monitor::{NextInterface, PreviousInterface};
 use crate::sample::{Snapshot, Traffic};
 use crate::theme::{Gradient, Theme};
-use crate::ui::{action_button, bytes, bytes_in, figure, graph_label, heading, scaled, tile};
+use crate::ui::{action_button, bytes, bytes_in, figure, heading, scaled, tile};
 
 const HISTORY_LEN: usize = 600;
 /// Samples the network graphs show, stretched to their width. The
@@ -21,10 +21,11 @@ const NETWORK_WINDOW: usize = 120;
 /// Keeps an idle link from blowing a few bytes of background chatter up
 /// to full height.
 const FLOOR: f32 = 10_240.0;
-/// Each of the two graphs is at least this tall. Their row of tiles is
-/// only as tall as its content, so without a minimum the graphs get
-/// whatever the memory and GPU tiles happen to leave.
-const GRAPH_MIN_HEIGHT: f32 = 28.0;
+/// Each of the two graphs is at least this tall, which fits two labelled
+/// guide lines. Their row of tiles is only as tall as its content, so
+/// without a minimum the graphs get whatever the memory and GPU tiles
+/// happen to leave.
+const GRAPH_MIN_HEIGHT: f32 = 30.0;
 
 /// Which traffic the box shows.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -198,10 +199,6 @@ impl NetBox {
                         .child(div().truncate().child(format!("total {}", bytes(total)))),
                 )
         };
-        let graph_name = |label: &'static str, gradient: Gradient| {
-            div().text_color(gradient.at(0.9)).child(label)
-        };
-
         let switcher = div()
             .flex()
             .flex_shrink_0()
@@ -248,36 +245,25 @@ impl NetBox {
                     .flex_col()
                     .flex_1()
                     .min_h_0()
-                    .gap_1()
-                    // Both labels share one line, under the figures they
-                    // belong to, which leaves the height to the graphs.
                     .child(
-                        div()
-                            .flex()
-                            .flex_shrink_0()
-                            .gap_5()
-                            .child(
-                                graph_label(theme, graph_name("down", theme.download), rx_scale)
-                                    .flex_1()
-                                    .min_w_0(),
-                            )
-                            .child(
-                                graph_label(theme, graph_name("up", theme.upload), tx_scale)
-                                    .flex_1()
-                                    .min_w_0(),
-                            ),
+                        div().flex_1().min_h(px(GRAPH_MIN_HEIGHT)).child(graph(
+                            rx,
+                            theme.download,
+                            GraphStyle::large(Grow::Up, theme.grid)
+                                .fitted(NETWORK_WINDOW)
+                                .rate_axis(rx_scale, theme.grid, theme.muted),
+                        )),
                     )
-                    .child(div().flex_1().min_h(px(GRAPH_MIN_HEIGHT)).child(graph(
-                        rx,
-                        theme.download,
-                        GraphStyle::large(Grow::Up, theme.grid).fitted(NETWORK_WINDOW),
-                    )))
                     .child(div().h(px(1.0)).bg(theme.faint))
-                    .child(div().flex_1().min_h(px(GRAPH_MIN_HEIGHT)).child(graph(
-                        tx,
-                        theme.upload,
-                        GraphStyle::large(Grow::Down, theme.grid).fitted(NETWORK_WINDOW),
-                    ))),
+                    .child(
+                        div().flex_1().min_h(px(GRAPH_MIN_HEIGHT)).child(graph(
+                            tx,
+                            theme.upload,
+                            GraphStyle::large(Grow::Down, theme.grid)
+                                .fitted(NETWORK_WINDOW)
+                                .rate_axis(tx_scale, theme.grid, theme.muted),
+                        )),
+                    ),
             )
     }
 }

@@ -9,11 +9,12 @@
 //! the three-stop [`Gradient`] exactly.
 
 use gpui::{
-    Background, Bounds, Hsla, IntoElement, PathBuilder, Pixels, Styled, Window, canvas, fill,
-    linear_color_stop, linear_gradient, point, px, size,
+    App, Background, Bounds, Hsla, IntoElement, PathBuilder, Pixels, SharedString, Styled, TextRun,
+    Window, canvas, fill, linear_color_stop, linear_gradient, point, px, size,
 };
 
 use crate::theme::{Gradient, GradientPiece};
+use crate::ui::bytes;
 
 /// Opacity of a graph's area fill. The line on top is fully opaque.
 const FILL_OPACITY: f32 = 0.35;
@@ -39,9 +40,24 @@ pub struct GraphStyle {
     grow: Grow,
     spacing: Spacing,
     line_width: f32,
-    /// Color of the 25/50/75% guide lines, if any.
+    /// Color of the guide lines, if any.
     grid: Option<Hsla>,
+    /// What the guide lines stand for, if they carry labels.
+    axis: Option<RateAxis>,
 }
+
+/// Labels for the guide lines of a graph of byte rates.
+#[derive(Debug, Clone, Copy)]
+struct RateAxis {
+    /// The rate in bytes per second at the graph's full height.
+    full_scale: f32,
+    color: Hsla,
+}
+
+const AXIS_FONT_SIZE: f32 = 10.0;
+/// Height a guide line's label takes, which is also how far apart
+/// labelled guide lines have to be.
+const AXIS_LABEL_HEIGHT: f32 = 13.0;
 
 impl GraphStyle {
     pub fn large(grow: Grow, grid: Hsla) -> Self {
@@ -50,6 +66,7 @@ impl GraphStyle {
             spacing: Spacing::Pixels(4.0),
             line_width: 1.5,
             grid: Some(grid),
+            axis: None,
         }
     }
 
@@ -60,6 +77,40 @@ impl GraphStyle {
             spacing: Spacing::Pixels(2.0),
             line_width: 1.0,
             grid: None,
+            axis: None,
+        }
+    }
+
+    /// Draw guide lines in `grid` and write on each, in `text`, the rate
+    /// it stands for, given that the graph's full height is `full_scale`
+    /// bytes per second. A graph scaled to its own peak says nothing
+    /// about amounts without these.
+    pub fn rate_axis(self, full_scale: f32, grid: Hsla, text: Hsla) -> Self {
+        Self {
+            grid: Some(grid),
+            axis: Some(RateAxis {
+                full_scale,
+                color: text,
+            }),
+            ..self
+        }
+    }
+
+    /// The levels that get a guide line in a graph `height` pixels tall.
+    /// Labelled lines include the full-height one, which names the
+    /// scale, and thin out until their labels fit between them.
+    fn guide_levels(&self, height: f32) -> &'static [f32] {
+        if self.grid.is_none() {
+            return &[];
+        }
+        if self.axis.is_none() {
+            return &[0.25, 0.5, 0.75];
+        }
+        match (height / AXIS_LABEL_HEIGHT) as usize {
+            0 => &[],
+            1 => &[1.0],
+            2 | 3 => &[0.5, 1.0],
+            _ => &[0.25, 0.5, 0.75, 1.0],
         }
     }
 
@@ -80,11 +131,49 @@ impl GraphStyle {
 pub fn graph(values: Vec<f32>, gradient: Gradient, style: GraphStyle) -> impl IntoElement {
     canvas(
         |_, _, _| {},
-        move |bounds: Bounds<Pixels>, (), window: &mut Window, _| {
+        move |bounds: Bounds<Pixels>, (), window: &mut Window, cx| {
             paint_graph(window, bounds, &values, gradient, style);
+            paint_axis_labels(window, cx, bounds, style);
         },
     )
     .size_full()
+}
+
+/// Writes its rate on each guide line, at the left where the oldest
+/// samples are. A label sits on the baseline side of its line, so the
+/// full-height label stays inside the graph.
+fn paint_axis_labels(window: &mut Window, cx: &mut App, bounds: Bounds<Pixels>, style: GraphStyle) {
+    let Some(axis) = style.axis else {
+        return;
+    };
+    let plot = Plot::new(bounds, style.grow);
+    let font = window.text_style().font();
+    for &level in style.guide_levels(plot.height) {
+        let text: SharedString = format!("{}/s", bytes((axis.full_scale * level) as u64)).into();
+        let run = TextRun {
+            len: text.len(),
+            font: font.clone(),
+            color: axis.color,
+            background_color: None,
+            underline: None,
+            strikethrough: None,
+        };
+        let line = window
+            .text_system()
+            .shape_line(text, px(AXIS_FONT_SIZE), &[run], None);
+        let y = match style.grow {
+            Grow::Up => plot.guide_y(level) + 1.0,
+            Grow::Down => plot.guide_y(level) - AXIS_LABEL_HEIGHT,
+        };
+        // A label that fails to paint leaves its line unlabelled, which
+        // is no reason to drop the frame.
+        let _ = line.paint(
+            point(px(plot.left), px(y)),
+            px(AXIS_LABEL_HEIGHT),
+            window,
+            cx,
+        );
+    }
 }
 
 fn paint_graph(
@@ -96,8 +185,8 @@ fn paint_graph(
 ) {
     let plot = Plot::new(bounds, style.grow);
     if let Some(grid) = style.grid {
-        for level in [0.25, 0.5, 0.75] {
-            let y = plot.y(level).round();
+        for &level in style.guide_levels(plot.height) {
+            let y = plot.guide_y(level);
             window.paint_quad(fill(
                 Bounds::new(point(px(plot.left), px(y)), size(px(plot.width), px(1.0))),
                 grid,
@@ -220,6 +309,12 @@ impl Plot {
             Grow::Up => self.top + self.height * (1.0 - level),
             Grow::Down => self.top + self.height * level,
         }
+    }
+
+    /// Top of the one pixel guide line at `level`, kept inside the plot
+    /// so the full-height line of a graph growing down still shows.
+    fn guide_y(&self, level: f32) -> f32 {
+        self.y(level).round().min(self.top + self.height - 1.0)
     }
 
     /// gpui gradient angle pointing from the baseline to the far edge.

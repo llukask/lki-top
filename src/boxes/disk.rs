@@ -9,7 +9,7 @@ use crate::graph::{GraphStyle, Grow, graph, meter};
 use crate::history::History;
 use crate::sample::{DiskSample, Snapshot};
 use crate::theme::{Gradient, Theme};
-use crate::ui::{bytes, bytes_in, fact_line, graph_label, heading, scaled, share, tile};
+use crate::ui::{bytes, bytes_in, fact_line, heading, scaled, share, tile};
 
 /// Samples each disk's I/O graph shows. The graphs are narrow, so fewer
 /// samples than the network graph keep single bursts readable.
@@ -119,7 +119,13 @@ fn render_disk(disk: &DiskSample, io: Option<&DiskIo>, theme: &Theme) -> Div {
                 scaled(&io.write, DISK_IO_WINDOW, FLOOR),
             )
         });
-    let style = |grow| GraphStyle::small(grow).fitted(DISK_IO_WINDOW);
+    let style = |grow, full_scale| {
+        GraphStyle::small(grow).fitted(DISK_IO_WINDOW).rate_axis(
+            full_scale,
+            theme.grid,
+            theme.muted,
+        )
+    };
     let (used, unit) = bytes_in(disk.used, disk.total);
     let (total, _) = bytes_in(disk.total, disk.total);
     let name =
@@ -171,30 +177,19 @@ fn render_disk(disk: &DiskSample, io: Option<&DiskIo>, theme: &Theme) -> Div {
                 .flex_col()
                 .flex_1()
                 .min_h_0()
-                // In a short tile the graphs and their labels give way
-                // to the rates below instead of running into them.
+                // In a short tile the graphs give way to the rates below
+                // instead of running into them.
                 .overflow_hidden()
-                .gap_1()
-                .child(graph_label(
-                    theme,
-                    name("read graph", theme.download),
-                    read_peak,
-                ))
-                .child(
-                    div()
-                        .flex_1()
-                        .child(graph(read, theme.download, style(Grow::Up))),
-                )
-                .child(
-                    div()
-                        .flex_1()
-                        .child(graph(write, theme.upload, style(Grow::Down))),
-                )
-                .child(graph_label(
-                    theme,
-                    name("write graph", theme.upload),
-                    write_peak,
-                )),
+                .child(div().flex_1().child(graph(
+                    read,
+                    theme.download,
+                    style(Grow::Up, read_peak),
+                )))
+                .child(div().flex_1().child(graph(
+                    write,
+                    theme.upload,
+                    style(Grow::Down, write_peak),
+                ))),
         )
         .child(
             div()
@@ -202,7 +197,7 @@ fn render_disk(disk: &DiskSample, io: Option<&DiskIo>, theme: &Theme) -> Div {
                 .flex_col()
                 .flex_shrink_0()
                 .text_size(px(12.0))
-                .child(rate("reading now", disk.read_per_sec, theme.download))
-                .child(rate("writing now", disk.write_per_sec, theme.upload)),
+                .child(rate("read", disk.read_per_sec, theme.download))
+                .child(rate("write", disk.write_per_sec, theme.upload)),
         )
 }

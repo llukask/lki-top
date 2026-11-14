@@ -61,8 +61,9 @@
   Not checked against another font.
 - At 128 cores a threads cell is about 18 px square: still a readable
   hot or cold hint, but the line is hard to follow.
-- At 1100×700 the disks tile is about 135 px tall. Its graphs and their
-  labels are clipped away and the "writing now" line is cut off at the
-  bottom edge. The network tile's graph label for "up" also runs about
-  6 px into the tile's right padding at that width, since the scale
-  never shrinks.
+- At 1100×700 the disks tile is about 150 px tall. Its graphs are
+  clipped away entirely and the "write" line is cut off at the bottom
+  edge.
+- Guide line labels sit over the oldest samples at a graph's left edge.
+  With four labelled lines per graph the disk columns get busy, and a
+  burst that old is hard to read behind the text.
