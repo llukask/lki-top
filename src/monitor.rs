@@ -367,8 +367,9 @@ impl Monitor {
     fn render_tiles(&self, snapshot: &Snapshot, theme: &Theme) -> Div {
         let row = || div().flex().gap_4().min_h_0();
         // The middle row is as tall as its tallest tile's content, since
-        // the memory and GPU tiles have nothing to stretch. The rows above
-        // and below share the rest; each has a graph to fill it.
+        // the memory and GPU tiles have nothing to stretch. The disks
+        // tile is as tall as its content too, and the first to shrink in
+        // a short window. The CPU row takes the rest for its graphs.
         let left = div()
             .flex()
             .flex_col()
@@ -398,7 +399,7 @@ impl Monitor {
                             .map(|tile| tile.w(relative(0.25)).min_w(px(210.0))),
                     ),
             )
-            .child(self.disks.render(snapshot, theme).flex_1());
+            .child(self.disks.render(snapshot, theme).min_h_0());
         row().flex_1().child(left).child(
             div()
                 .flex()

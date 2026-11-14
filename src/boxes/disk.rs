@@ -14,6 +14,9 @@ use crate::ui::{bytes, bytes_in, fact_line, heading, scaled, share, tile};
 /// Samples each disk's I/O graph shows. The graphs are narrow, so fewer
 /// samples than the network graph keep single bursts readable.
 const DISK_IO_WINDOW: usize = 60;
+/// Height of a disk's read and write graphs together. Taller graphs
+/// would only stretch the odd burst of a mostly idle disk.
+const IO_GRAPHS_HEIGHT: f32 = 100.0;
 /// Columns narrower than this scroll sideways instead of squeezing.
 const MIN_COLUMN_WIDTH: f32 = 170.0;
 
@@ -91,7 +94,6 @@ impl DiskBox {
                 div()
                     .id("disks")
                     .flex()
-                    .flex_1()
                     .min_h_0()
                     .gap(px(28.0))
                     .overflow_x_scroll()
@@ -175,10 +177,11 @@ fn render_disk(disk: &DiskSample, io: Option<&DiskIo>, theme: &Theme) -> Div {
             div()
                 .flex()
                 .flex_col()
-                .flex_1()
-                .min_h_0()
-                // In a short tile the graphs give way to the rates below
+                // Tall enough for two labelled guide lines each way. In
+                // a short tile the graphs give way to the rates below
                 // instead of running into them.
+                .h(px(IO_GRAPHS_HEIGHT))
+                .min_h_0()
                 .overflow_hidden()
                 .child(div().flex_1().child(graph(
                     read,
