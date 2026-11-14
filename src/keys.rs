@@ -7,7 +7,7 @@ use gpui::{Action, App, Div, FontWeight, KeyBinding, SharedString, div, prelude:
 use crate::boxes::proc::{
     Cancel, ClearFilter, CommitFilter, Confirm, Kill, PageDown, PageUp, ReverseSort, SelectFirst,
     SelectLast, SelectNext, SelectPrevious, SortNext, SortPrevious, StartFilter, Terminate,
-    ToggleDetail, ToggleFold, ToggleTree,
+    ToggleDensity, ToggleDetail, ToggleFold, ToggleTree,
 };
 use crate::monitor::{
     CloseHelp, FewerGraphSamples, LongerInterval, MoreGraphSamples, NextInterface, NextTheme,
@@ -122,6 +122,12 @@ const KEYMAP: &[Section] = &[
                 shown: "e",
                 help: "tree view",
                 bind: |key, context| KeyBinding::new(key, ToggleTree, context),
+            },
+            Key {
+                strokes: &["a"],
+                shown: "a",
+                help: "all processes, or back to the overview",
+                bind: |key, context| KeyBinding::new(key, ToggleDensity, context),
             },
             Key {
                 strokes: &["space"],

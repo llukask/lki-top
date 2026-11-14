@@ -18,7 +18,7 @@ use crate::boxes::disk::DiskBox;
 use crate::boxes::gpu::gpu_tile;
 use crate::boxes::mem::memory_tile;
 use crate::boxes::net::NetBox;
-use crate::boxes::proc::{ProcessBox, ViewChanged};
+use crate::boxes::proc::{Density, DensityChanged, ProcessBox, ViewChanged};
 use crate::keys;
 use crate::rates::Rates;
 use crate::sample::{ProcessList, Sampler, Snapshot};
@@ -66,6 +66,7 @@ pub struct Monitor {
     /// context replaces the process box's and no key reaches the table.
     help_focus: Option<FocusHandle>,
     _save_on_view_change: Subscription,
+    _layout_on_density_change: Subscription,
 }
 
 impl Monitor {
@@ -143,6 +144,8 @@ impl Monitor {
         let save_on_view_change = cx.subscribe(&processes, |this, _, _: &ViewChanged, cx| {
             this.save_settings(cx)
         });
+        let layout_on_density_change =
+            cx.subscribe(&processes, |_, _, _: &DensityChanged, cx| cx.notify());
         Self {
             snapshot: None,
             cpu: CpuBox::new(),
@@ -158,6 +161,7 @@ impl Monitor {
             notice: None,
             help_focus: None,
             _save_on_view_change: save_on_view_change,
+            _layout_on_density_change: layout_on_density_change,
         }
     }
 
@@ -358,7 +362,8 @@ impl Monitor {
             )
     }
 
-    /// Three rows of tiles on the left, the process tile on the right.
+    /// Three rows of tiles on the left, the compact process tile on the
+    /// right.
     fn render_tiles(&self, snapshot: &Snapshot, theme: &Theme) -> Div {
         let row = || div().flex().gap_4().min_h_0();
         // The middle row is as tall as its tallest tile's content, since
@@ -391,7 +396,8 @@ impl Monitor {
             div()
                 .flex()
                 .flex_col()
-                .w(relative(0.45))
+                .w(relative(0.29))
+                .min_w(px(340.0))
                 .flex_shrink_0()
                 .child(self.processes.clone()),
         )
@@ -435,8 +441,17 @@ impl Render for Monitor {
                 .child("reading system…");
         };
 
+        let content = match self.processes.read(cx).density() {
+            Density::Compact => self.render_tiles(snapshot, &theme),
+            Density::Full => div()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_h_0()
+                .child(self.processes.clone()),
+        };
         root.child(self.render_header(snapshot, &theme))
-            .child(self.render_tiles(snapshot, &theme))
+            .child(content)
             .when_some(self.help_focus.clone(), |root, focus| {
                 root.child(
                     div()
