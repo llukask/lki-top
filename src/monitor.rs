@@ -308,7 +308,7 @@ impl Focusable for Monitor {
 }
 
 impl Monitor {
-    /// Host, uptime and load on the left; notices, refresh rates, the
+    /// Host, uptime, load and the power supply's output on the left; notices, refresh rates, the
     /// clock and the key list on the right.
     fn render_header(&self, snapshot: &Snapshot, theme: &Theme) -> Div {
         let now = jiff::Zoned::now();
@@ -333,6 +333,22 @@ impl Monitor {
                 "load {:.2} · {:.2} · {:.2}",
                 load[0], load[1], load[2]
             )))
+            // The output against the unit's rating. What it draws from
+            // the wall is more, by its efficiency, and the driver doesn't
+            // report that.
+            .children(snapshot.psu.as_ref().map(|psu| {
+                let power = match psu.rating_w {
+                    Some(rating) => format!("{:.0} of {rating:.0} W", psu.output_w),
+                    None => format!("{:.0} W out", psu.output_w),
+                };
+                let temperature = psu
+                    .temperature_c
+                    .map_or(String::new(), |celsius| format!(" · {celsius:.0} °C"));
+                muted(format!(
+                    "{} {power}{temperature}",
+                    psu.model.unwrap_or("PSU")
+                ))
+            }))
             .child(div().flex_1().min_w_0().flex().justify_end().children(
                 self.notice.as_ref().map(|notice| {
                     div()
@@ -395,7 +411,7 @@ impl Monitor {
                             .flex_1(),
                     )
                     .children(
-                        gpu_tile(&snapshot.gpus, snapshot.psu.as_ref(), theme)
+                        gpu_tile(&snapshot.gpus, theme)
                             .map(|tile| tile.w(relative(0.25)).min_w(px(210.0))),
                     ),
             )
