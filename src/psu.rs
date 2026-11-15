@@ -15,9 +15,22 @@ pub struct PsuSample {
     /// 3.3 V rails. What the unit draws from the wall is more, by its
     /// efficiency, and the driver doesn't report it.
     pub output_w: f32,
+    /// Output per rail, as a label like `12 V` and watts, for the rails
+    /// the driver reports.
+    pub rails: Vec<(&'static str, f32)>,
     /// The VRM temperature.
     pub temperature_c: Option<f32>,
+    pub case_temperature_c: Option<f32>,
+    /// `0` while the fan stands still, which these units do at low load.
+    pub fan_rpm: Option<f32>,
 }
+
+/// The hwmon power inputs of the rails, in the driver's order.
+const RAILS: [(&str, &str); 3] = [
+    ("power2_input", "12 V"),
+    ("power3_input", "5 V"),
+    ("power4_input", "3.3 V"),
+];
 
 /// USB product ids, from the device table of the kernel's
 /// drivers/hwmon/corsair-psu.c, with each unit's rated watts.
@@ -76,7 +89,13 @@ impl CorsairPsu {
             model: self.model.map(|(name, _)| name),
             rating_w: self.model.map(|(_, watts)| watts),
             output_w: (read("power1_input")? / 1_000_000.0) as f32,
+            rails: RAILS
+                .iter()
+                .filter_map(|&(file, label)| Some((label, (read(file)? / 1_000_000.0) as f32)))
+                .collect(),
             temperature_c: celsius("temp1_input"),
+            case_temperature_c: celsius("temp2_input"),
+            fan_rpm: read("fan1_input").map(|rpm| rpm as f32),
         })
     }
 }
@@ -117,7 +136,9 @@ mod tests {
         write("hwmon0/name", "nvme\n");
         write("hwmon4/name", "corsairpsu\n");
         write("hwmon4/power1_input", "114000000\n");
+        write("hwmon4/power2_input", "98000000\n");
         write("hwmon4/temp1_input", "40250\n");
+        write("hwmon4/fan1_input", "0\n");
         let hid = root.join("devices/0003:1B1C:1C0C.000C");
         std::fs::create_dir_all(&hid).expect("target/ is writable");
         std::os::unix::fs::symlink(&hid, root.join("hwmon4/device")).expect("target/ is writable");
@@ -131,6 +152,9 @@ mod tests {
         assert_eq!(sample.model, Some("RM850i"));
         assert_eq!(sample.rating_w, Some(850.0));
         assert_eq!(sample.output_w, 114.0);
+        assert_eq!(sample.rails, [("12 V", 98.0)]);
         assert_eq!(sample.temperature_c, Some(40.25));
+        assert_eq!(sample.case_temperature_c, None);
+        assert_eq!(sample.fan_rpm, Some(0.0));
     }
 }

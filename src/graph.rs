@@ -43,15 +43,17 @@ pub struct GraphStyle {
     /// Color of the guide lines, if any.
     grid: Option<Hsla>,
     /// What the guide lines stand for, if they carry labels.
-    axis: Option<RateAxis>,
+    axis: Option<Axis>,
 }
 
-/// Labels for the guide lines of a graph of byte rates.
+/// Labels for the guide lines of a graph scaled to its own peak.
 #[derive(Debug, Clone, Copy)]
-struct RateAxis {
-    /// The rate in bytes per second at the graph's full height.
+struct Axis {
+    /// The value at the graph's full height.
     full_scale: f32,
     color: Hsla,
+    /// Writes a value with its unit.
+    format: fn(f32) -> String,
 }
 
 const AXIS_FONT_SIZE: f32 = 10.0;
@@ -81,19 +83,27 @@ impl GraphStyle {
         }
     }
 
-    /// Draw guide lines in `grid` and write on each, in `text`, the rate
-    /// it stands for, given that the graph's full height is `full_scale`
-    /// bytes per second. A graph scaled to its own peak says nothing
-    /// about amounts without these.
-    pub fn rate_axis(self, full_scale: f32, grid: Hsla, text: Hsla) -> Self {
+    /// Draw guide lines in `grid` and write on each, in `text`, the
+    /// value it stands for, given that the graph's full height is
+    /// `full_scale`. A graph scaled to its own peak says nothing about
+    /// amounts without these.
+    pub fn axis(self, full_scale: f32, grid: Hsla, text: Hsla, format: fn(f32) -> String) -> Self {
         Self {
             grid: Some(grid),
-            axis: Some(RateAxis {
+            axis: Some(Axis {
                 full_scale,
                 color: text,
+                format,
             }),
             ..self
         }
+    }
+
+    /// [`Self::axis`] for a graph of bytes per second.
+    pub fn rate_axis(self, full_scale: f32, grid: Hsla, text: Hsla) -> Self {
+        self.axis(full_scale, grid, text, |rate| {
+            format!("{}/s", bytes(rate as u64))
+        })
     }
 
     /// The levels that get a guide line in a graph `height` pixels tall.
@@ -149,7 +159,7 @@ fn paint_axis_labels(window: &mut Window, cx: &mut App, bounds: Bounds<Pixels>, 
     let plot = Plot::new(bounds, style.grow);
     let font = window.text_style().font();
     for &level in style.guide_levels(plot.height) {
-        let text: SharedString = format!("{}/s", bytes((axis.full_scale * level) as u64)).into();
+        let text: SharedString = (axis.format)(axis.full_scale * level).into();
         let run = TextRun {
             len: text.len(),
             font: font.clone(),

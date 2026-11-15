@@ -48,22 +48,25 @@
   `justify_between`); and `items_baseline()` aligns bottoms, since
   gpui reports no baselines. `ui::figure` lifts its unit by 0.14 of
   the size difference to fake a shared baseline, measured on Inter.
-- Below about 1280x720 the middle row's tiles push the disk tile's
-  last line (write rates) out of view, e.g. at 1100x700. The memory
-  legend goes down to one entry a line there, which makes that row
-  taller.
+- Below about 1280x720 the middle row leaves the bottom row little
+  height. At 1100x700 the disks tile shows one disk, with the rest a
+  scroll away, and the power tile shows its figure and a strip of its
+  graph. The memory legend goes down to one entry a line there, which
+  makes the middle row taller. The middle row's tiles can't shrink,
+  since their text would then overlap.
 - A truncated CPU name in the CPU tile's heading ends at a character
   without a visible ellipsis in narrow windows.
-- The disk tile's "scroll for more" hint reads the scroll handle from
-  the previous frame, so it lags a resize by one sample.
 - With Inter as the sans font, hyphens in names ("rust-analyzer") look
   wide; maybe a side effect of the `tnum` feature on the sans font.
   Not checked against another font.
 - At 128 cores a threads cell is about 18 px square: still a readable
   hot or cold hint, but the line is hard to follow.
-- At 1100×700 the disks tile is about 150 px tall. Its graphs are
-  clipped away entirely and the "write" line is cut off at the bottom
-  edge.
-- Guide line labels sit over the oldest samples at a graph's left edge.
-  With four labelled lines per graph the disk columns get busy, and a
-  burst that old is hard to read behind the text.
+- Guide line labels sit over the oldest samples at a graph's left edge,
+  so a burst that old is hard to read behind the text.
+- The memory graph spans all of memory, so on a machine that uses a few
+  percent of it the line hugs the bottom. Scaling it to its own range
+  would show small changes and hide how full memory is.
+- The power tile's "Rest" is the supply's output minus what the GPUs
+  report, so it includes whatever the two sensors disagree by.
+- The disks tile leaves its usage bar about 60 px at 1440 px window
+  width; the fixed columns take the rest.

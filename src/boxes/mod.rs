@@ -7,4 +7,5 @@ pub mod disk;
 pub mod gpu;
 pub mod mem;
 pub mod net;
+pub mod power;
 pub mod proc;

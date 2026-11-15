@@ -15,9 +15,10 @@ use gpui::{
 
 use crate::boxes::cpu::CpuBox;
 use crate::boxes::disk::DiskBox;
-use crate::boxes::gpu::gpu_tile;
-use crate::boxes::mem::memory_tile;
+use crate::boxes::gpu::GpuBox;
+use crate::boxes::mem::MemBox;
 use crate::boxes::net::NetBox;
+use crate::boxes::power::PowerBox;
 use crate::boxes::proc::{Density, DensityChanged, ProcessBox, ViewChanged};
 use crate::keys;
 use crate::rates::Rates;
@@ -48,7 +49,10 @@ pub struct Monitor {
     snapshot: Option<Snapshot>,
     cpu: CpuBox,
     disks: DiskBox,
+    gpu: GpuBox,
+    mem: MemBox,
     net: NetBox,
+    power: PowerBox,
     processes: Entity<ProcessBox>,
     rates: Rates,
     /// Tells the sampling loop about new rates, so a change applies to
@@ -150,6 +154,9 @@ impl Monitor {
             snapshot: None,
             cpu: CpuBox::new(),
             disks: DiskBox::new(),
+            gpu: GpuBox::new(),
+            mem: MemBox::new(),
+            power: PowerBox::new(),
             net: NetBox::new(settings.net),
             processes,
             rates: settings.rates,
@@ -196,6 +203,9 @@ impl Monitor {
     ) {
         self.cpu.ingest(&snapshot);
         self.disks.ingest(&snapshot);
+        self.gpu.ingest(&snapshot.gpus);
+        self.mem.ingest(snapshot.memory);
+        self.power.ingest(&snapshot);
         self.net.ingest(&snapshot);
         if let Some(processes) = processes {
             self.processes
@@ -308,7 +318,7 @@ impl Focusable for Monitor {
 }
 
 impl Monitor {
-    /// Host, uptime, load and the power supply's output on the left; notices, refresh rates, the
+    /// Host, uptime and load on the left; notices, refresh rates, the
     /// clock and the key list on the right.
     fn render_header(&self, snapshot: &Snapshot, theme: &Theme) -> Div {
         let now = jiff::Zoned::now();
@@ -333,22 +343,6 @@ impl Monitor {
                 "load {:.2} · {:.2} · {:.2}",
                 load[0], load[1], load[2]
             )))
-            // The output against the unit's rating. What it draws from
-            // the wall is more, by its efficiency, and the driver doesn't
-            // report that.
-            .children(snapshot.psu.as_ref().map(|psu| {
-                let power = match psu.rating_w {
-                    Some(rating) => format!("{:.0} of {rating:.0} W", psu.output_w),
-                    None => format!("{:.0} W out", psu.output_w),
-                };
-                let temperature = psu
-                    .temperature_c
-                    .map_or(String::new(), |celsius| format!(" · {celsius:.0} °C"));
-                muted(format!(
-                    "{} {power}{temperature}",
-                    psu.model.unwrap_or("PSU")
-                ))
-            }))
             .child(div().flex_1().min_w_0().flex().justify_end().children(
                 self.notice.as_ref().map(|notice| {
                     div()
@@ -382,10 +376,11 @@ impl Monitor {
     /// right.
     fn render_tiles(&self, snapshot: &Snapshot, theme: &Theme) -> Div {
         let row = || div().flex().gap_4().min_h_0();
-        // The middle row is as tall as its tallest tile's content, since
-        // the memory and GPU tiles have nothing to stretch. The disks
-        // tile is as tall as its content too, and the first to shrink in
-        // a short window. The CPU row takes the rest for its graphs.
+        // The lower rows are as tall as their content asks and the CPU
+        // row starts from a fixed height. Height left over is split three
+        // ways, and every row has graphs that take it up. In a short
+        // window the CPU row gives way first, down to its minimum, then
+        // the bottom row.
         let left = div()
             .flex()
             .flex_col()
@@ -395,27 +390,38 @@ impl Monitor {
             .child(
                 row()
                     .flex_1()
-                    // Room for the CPU figure and some of its graph, which
-                    // would otherwise go first in a short window.
-                    .min_h(px(190.0))
+                    .flex_basis(px(220.0))
+                    // Room for the CPU figure and a strip of its graph.
+                    .min_h(px(150.0))
                     .child(self.cpu.render(snapshot, theme).w(relative(0.62)))
                     .child(self.cpu.render_threads(snapshot, theme).flex_1()),
             )
             .child(
                 row()
+                    .flex_grow()
                     .flex_shrink_0()
-                    .child(memory_tile(snapshot.memory, theme).flex_1())
+                    .child(self.mem.render(snapshot.memory, theme).flex_1())
                     .child(
                         self.net
                             .render(snapshot, theme, self.rates.graph_interval())
                             .flex_1(),
                     )
                     .children(
-                        gpu_tile(&snapshot.gpus, theme)
+                        self.gpu
+                            .render(&snapshot.gpus, theme)
                             .map(|tile| tile.w(relative(0.25)).min_w(px(210.0))),
                     ),
             )
-            .child(self.disks.render(snapshot, theme).min_h_0());
+            .child(
+                row()
+                    .flex_grow()
+                    .child(self.disks.render(snapshot, theme).flex_1())
+                    .children(
+                        self.power
+                            .render(snapshot, theme)
+                            .map(|tile| tile.w(relative(0.34)).min_w(px(240.0))),
+                    ),
+            );
         row().flex_1().child(left).child(
             div()
                 .flex()

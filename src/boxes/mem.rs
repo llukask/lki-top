@@ -1,11 +1,12 @@
 //! The memory tile: how much is used, one bar split into used, cached
-//! and free, and a legend with the amounts.
+//! and free, a legend with the amounts, and the used share over time.
 //!
-//! TODO: memory history graphs, which btop has, have no place in the
-//! tile.
+//! TODO: the graph leaves out swap, which would be a second line.
 
 use gpui::{Div, Hsla, div, prelude::*, px, relative};
 
+use crate::graph::{GraphStyle, Grow, graph};
+use crate::history::History;
 use crate::sample::MemorySample;
 use crate::theme::Theme;
 use crate::ui::{bytes, bytes_in, fact_line, figure, heading, marker, marker_space, share, tile};
@@ -15,7 +16,38 @@ use crate::ui::{bytes, bytes_in, fact_line, figure, heading, marker, marker_spac
 /// `Available` truncates a little rather than make the tile taller.
 const LEGEND_ENTRY_WIDTH: f32 = 128.0;
 
-pub fn memory_tile(memory: MemorySample, theme: &Theme) -> Div {
+/// Ten minutes at one sample a second, like the CPU graph.
+const HISTORY_LEN: usize = 600;
+const GRAPH_MIN_HEIGHT: f32 = 44.0;
+
+pub struct MemBox {
+    /// Used memory as a share of the total.
+    used: History,
+}
+
+impl MemBox {
+    pub fn new() -> Self {
+        Self {
+            used: History::new(HISTORY_LEN),
+        }
+    }
+
+    pub fn ingest(&mut self, memory: MemorySample) {
+        self.used.push(share(memory.used, memory.total).min(1.0));
+    }
+
+    pub fn render(&self, memory: MemorySample, theme: &Theme) -> Div {
+        // The graph's height is all of memory, so its guide lines are
+        // quarters of the total and need no labels.
+        memory_tile(memory, theme).child(div().flex_1().min_h(px(GRAPH_MIN_HEIGHT)).child(graph(
+            self.used.tail(HISTORY_LEN).collect(),
+            theme.used,
+            GraphStyle::large(Grow::Up, theme.grid),
+        )))
+    }
+}
+
+fn memory_tile(memory: MemorySample, theme: &Theme) -> Div {
     let (used, unit) = bytes_in(memory.used, memory.total);
     let (total, _) = bytes_in(memory.total, memory.total);
 
@@ -70,6 +102,7 @@ pub fn memory_tile(memory: MemorySample, theme: &Theme) -> Div {
         .child(
             div()
                 .flex()
+                .flex_shrink_0()
                 .flex_wrap()
                 .gap_x_3()
                 .gap_y_1p5()

@@ -9,10 +9,14 @@ themes.
 It shows:
 
 - CPU usage over time, with temperature and clock, and a small graph
-  for each core. Also AMD GPU usage, VRAM, temperature and power, and
-  the output power of a Corsair HX…i or RM…i power supply.
+  for each core. Also AMD GPU usage over time, VRAM, temperature and
+  power.
 - Memory as one bar of used, cached and free, with swap when there is
-  some, and each disk's space and read and write rates.
+  some, over a graph of used memory, and each disk's space and read and
+  write rates.
+- The output of a Corsair HX…i or RM…i power supply over time, split
+  into what the GPUs draw and the rest, with its rails, temperatures
+  and fan.
 - Network traffic for the physical interfaces together, or for one
   interface.
 - Processes beside the other tiles, or the full table across the window
