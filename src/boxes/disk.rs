@@ -14,7 +14,9 @@ use crate::ui::{bytes, bytes_in, heading, scaled, share, tile};
 /// Samples each disk's I/O graph shows. The graphs are narrow, so fewer
 /// samples than the network graph keep single bursts readable.
 const DISK_IO_WINDOW: usize = 60;
-const ROW_HEIGHT: f32 = 24.0;
+const MIN_ROW_HEIGHT: f32 = 24.0;
+/// Past this a row's graph only stretches the odd burst of an idle disk.
+const MAX_ROW_HEIGHT: f32 = 64.0;
 /// Column widths, shared by the rows and the headings over them.
 const NAME_WIDTH: f32 = 120.0;
 /// Room for `99.9 of 99.9 GiB`.
@@ -110,6 +112,7 @@ impl DiskBox {
                     .id("disks")
                     .flex()
                     .flex_col()
+                    .flex_1()
                     .min_h_0()
                     .gap_2()
                     .overflow_y_scroll()
@@ -142,10 +145,13 @@ fn render_disk(disk: &DiskSample, io: Option<&DiskIo>, theme: &Theme) -> Div {
     let rate = |value: f64| column(RATE_WIDTH).child(format!("{}/s", bytes(value as u64)));
     div()
         .flex()
-        .flex_shrink_0()
+        // Rows share the tile's height, so their graphs get taller where
+        // there is room, and scroll once they are down to the minimum.
+        .flex_1()
         .items_center()
         .gap_3()
-        .h(px(ROW_HEIGHT))
+        .min_h(px(MIN_ROW_HEIGHT))
+        .max_h(px(MAX_ROW_HEIGHT))
         .child(
             div()
                 .w(px(NAME_WIDTH))
