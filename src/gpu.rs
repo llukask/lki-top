@@ -1,12 +1,17 @@
-//! GPU readings straight from the kernel's sysfs files, which `amdgpu`
-//! fills with usage, VRAM, temperature and power. No vendor library is
-//! needed for those.
+//! GPU readings. `amdgpu` fills sysfs files with usage, VRAM,
+//! temperature and power, so AMD cards need no vendor library. NVIDIA's
+//! driver reports the same through NVML (`libnvidia-ml`), which ships
+//! with it and is loaded at runtime. Without that driver the library is
+//! missing and there are no NVIDIA readings.
 //!
-//! TODO: NVIDIA cards report through NVML (`libnvidia-ml`) only, and
-//! Intel's i915 only through perf counters that need `CAP_PERFMON`;
-//! neither shows up here yet.
+//! TODO: Intel's i915 reports usage only through perf counters that need
+//! `CAP_PERFMON`, so its GPUs don't show up here.
 
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
+
+use nvml_wrapper::Nvml;
+use nvml_wrapper::enum_wrappers::device::TemperatureSensor;
 
 #[derive(Debug, Clone)]
 pub struct GpuSample {
@@ -14,16 +19,88 @@ pub struct GpuSample {
     pub usage: f32,
     pub vram_used: u64,
     pub vram_total: u64,
-    /// Edge temperature.
+    /// The GPU's own temperature, not its memory's or hot spot's.
     pub temperature_c: Option<f32>,
     pub power_w: Option<f32>,
     /// The board's power limit.
     pub power_cap_w: Option<f32>,
 }
 
-/// One `amdgpu` card, found once at startup.
+/// Every GPU that reports its usage, found once at startup.
 #[derive(Debug)]
-pub struct AmdGpu {
+pub struct Gpus {
+    amd: Vec<AmdGpu>,
+    nvidia: Option<NvidiaGpus>,
+}
+
+impl Gpus {
+    /// `drm` is normally `/sys/class/drm`.
+    pub fn find(drm: &Path) -> Self {
+        Self {
+            amd: AmdGpu::find_all(drm),
+            nvidia: NvidiaGpus::find(),
+        }
+    }
+
+    /// AMD cards first, then NVIDIA cards.
+    pub fn sample(&self) -> Vec<GpuSample> {
+        let nvidia = self.nvidia.iter().flat_map(NvidiaGpus::sample);
+        self.amd
+            .iter()
+            .filter_map(AmdGpu::sample)
+            .chain(nvidia)
+            .collect()
+    }
+}
+
+/// The cards NVML lists. The library stays loaded and initialized
+/// between samples, because initializing it costs far more than reading.
+#[derive(Debug)]
+struct NvidiaGpus {
+    nvml: Nvml,
+    count: u32,
+}
+
+impl NvidiaGpus {
+    /// `None` without NVIDIA's driver or without a card.
+    fn find() -> Option<Self> {
+        // NixOS keeps driver libraries out of the loader's search path.
+        const LIBRARIES: [&str; 2] = [
+            "libnvidia-ml.so.1",
+            "/run/opengl-driver/lib/libnvidia-ml.so.1",
+        ];
+        let nvml = LIBRARIES
+            .iter()
+            .find_map(|library| Nvml::builder().lib_path(OsStr::new(library)).init().ok())?;
+        let count = nvml.device_count().ok().filter(|&count| count > 0)?;
+        Some(Self { nvml, count })
+    }
+
+    /// Reads only what the tile shows. Each value is a separate call into
+    /// the driver, and lki-top often runs next to a game.
+    fn sample(&self) -> impl Iterator<Item = GpuSample> + '_ {
+        (0..self.count).filter_map(|index| {
+            let device = self.nvml.device_by_index(index).ok()?;
+            let memory = device.memory_info().ok();
+            let watts = |milliwatts: u32| milliwatts as f32 / 1000.0;
+            Some(GpuSample {
+                usage: device.utilization_rates().ok()?.gpu as f32 / 100.0,
+                vram_used: memory.as_ref().map_or(0, |memory| memory.used),
+                vram_total: memory.as_ref().map_or(0, |memory| memory.total),
+                temperature_c: device
+                    .temperature(TemperatureSensor::Gpu)
+                    .ok()
+                    .map(|celsius| celsius as f32),
+                power_w: device.power_usage().ok().map(watts),
+                power_cap_w: device.enforced_power_limit().ok().map(watts),
+            })
+        })
+    }
+}
+
+/// One `amdgpu` card.
+#[derive(Debug)]
+struct AmdGpu {
     /// The card's `device` directory, e.g. `/sys/class/drm/card1/device`.
     device: PathBuf,
     /// Its `hwmon/hwmonN` directory, for temperature and power.
@@ -31,10 +108,9 @@ pub struct AmdGpu {
 }
 
 impl AmdGpu {
-    /// Every card under `drm` (normally `/sys/class/drm`) that reports
-    /// its usage, in card order. Connector entries like `card1-DP-1`
-    /// are skipped.
-    pub fn find_all(drm: &Path) -> Vec<Self> {
+    /// Every card under `drm` that reports its usage, in card order.
+    /// Connector entries like `card1-DP-1` are skipped.
+    fn find_all(drm: &Path) -> Vec<Self> {
         let Ok(entries) = std::fs::read_dir(drm) else {
             return Vec::new();
         };
@@ -69,7 +145,7 @@ impl AmdGpu {
     }
 
     /// `None` when the usage can't be read, e.g. after the card is gone.
-    pub fn sample(&self) -> Option<GpuSample> {
+    fn sample(&self) -> Option<GpuSample> {
         let device = |file: &str| read_number(&self.device.join(file));
         let hwmon = |file: &str| {
             self.hwmon

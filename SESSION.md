@@ -27,7 +27,9 @@
   theme keys.
 - GPU readings poll `gpu_busy_percent` every sample. On laptops with a
   runtime-suspended discrete AMD GPU, that read may wake the GPU and
-  cost battery. Not checked; this machine is a desktop.
+  cost battery. NVML may do the same to an NVIDIA one, and it stays
+  initialized while lki-top runs. Not checked; this machine is a
+  desktop.
 - With the "cpu lazy" sort, short-lived processes (here a `kubectl`
   spawned every ~5 s) briefly rank near the top. Their lifetime average
   is high because they are young, and each one pushes every row below

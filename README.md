@@ -9,8 +9,8 @@ themes.
 It shows:
 
 - CPU usage over time, with temperature and clock, and a small graph
-  for each core. Also AMD GPU usage over time, VRAM, temperature and
-  power.
+  for each core. Also AMD and NVIDIA GPU usage over time, VRAM,
+  temperature and power.
 - Memory as one bar of used, cached and free, with swap when there is
   some, over a graph of used memory, and each disk's space and read and
   write rates.

@@ -12,7 +12,7 @@ use sysinfo::{
     ProcessesToUpdate, RefreshKind, System, ThreadKind, UpdateKind, Users,
 };
 
-use crate::gpu::{AmdGpu, GpuSample};
+use crate::gpu::{GpuSample, Gpus};
 use crate::psu::{CorsairPsu, PsuSample};
 
 #[derive(Debug, Clone)]
@@ -145,7 +145,7 @@ pub struct Sampler {
     components: Components,
     users: Users,
     user_names: HashMap<sysinfo::Uid, String>,
-    gpus: Vec<AmdGpu>,
+    gpus: Gpus,
     psu: Option<CorsairPsu>,
     /// When network and disk counters were last read, to turn the
     /// bytes since then into rates.
@@ -173,7 +173,7 @@ impl Sampler {
             components: Components::new_with_refreshed_list(),
             users: Users::new_with_refreshed_list(),
             user_names: HashMap::new(),
-            gpus: AmdGpu::find_all(Path::new("/sys/class/drm")),
+            gpus: Gpus::find(Path::new("/sys/class/drm")),
             psu: CorsairPsu::find(Path::new("/sys/class/hwmon")),
             last_refresh: Instant::now(),
             last_process_refresh: Instant::now(),
@@ -205,7 +205,7 @@ impl Sampler {
             memory: self.memory(),
             interfaces: self.interfaces(elapsed),
             disks: self.disks(elapsed),
-            gpus: self.gpus.iter().filter_map(AmdGpu::sample).collect(),
+            gpus: self.gpus.sample(),
             psu: self.psu.as_ref().and_then(CorsairPsu::sample),
             load_average: [load.one, load.five, load.fifteen],
             uptime_secs: System::uptime(),
