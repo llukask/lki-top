@@ -70,3 +70,5 @@
   report, so it includes whatever the two sensors disagree by.
 - The disks tile leaves its usage bar about 60 px at 1440 px window
   width; the fixed columns take the rest.
+- gpui and blade report problems through the `log` crate, but lki-top
+  installs no logger, so their warnings never show.

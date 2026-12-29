@@ -12,3 +12,11 @@ humansize = "2.1.3"
 jiff = "0.2.41"
 rustix = { version = "1.1.6", features = ["process"] }
 sysinfo = "0.39"
+
+# blade-graphics 0.7.1 (MIT) with one change, in `src/vulkan/mod.rs` and
+# `src/vulkan/surface.rs`: it creates the swapchain again when the driver
+# reports it out of date. Without that the window freezes on NVIDIA under
+# niri. blade 0.9.0 doesn't handle it either.
+# TODO: Drop this with a gpui version that doesn't render through blade.
+[patch.crates-io]
+blade-graphics = { path = "vendor/blade-graphics" }
